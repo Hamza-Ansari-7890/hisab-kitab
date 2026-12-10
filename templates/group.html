@@ -1,0 +1,246 @@
+{% extends "base.html" %}
+{% block title %}{{ group.name }}{% endblock %}
+{% block content %}
+<section class="group-page container">
+  <a class="back-to-groups" href="{{ url_for('home') }}#your-groups"><i class="bi bi-arrow-left me-2"></i>Your groups</a>
+  <header class="group-room-header">
+    <div class="group-room-identity">
+      <span class="group-room-mark"><i class="bi bi-people-fill"></i></span>
+      <div>
+        <span class="eyebrow">SHARED LEDGER</span>
+        <h1>{{ group.name }}</h1>
+        <div class="group-room-code">INVITE CODE <button type="button" class="room-code-copy" data-copy-code="{{ group.invite_code }}">{{ group.invite_code }} <i class="bi bi-copy"></i></button></div>
+      </div>
+    </div>
+    <div class="group-room-actions">
+      <button class="btn btn-primary new-split-button" type="button" data-bs-toggle="modal" data-bs-target="#newSplitModal"><i class="bi bi-plus-lg me-2"></i>New Split</button>
+      <form method="post" action="{{ url_for('groups.leave_group', group_id=group.id) }}" data-confirm-leave>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-leave-group" type="submit" data-loading-text="Leaving group..."><i class="bi bi-box-arrow-right me-1"></i>Leave group</button>
+      </form>
+    </div>
+    <div class="group-room-members">
+      <div class="member-stack" aria-hidden="true">
+        {% for member in members[:5] %}<span title="{{ member.full_name }}">{{ member.full_name[:1]|upper }}</span>{% endfor %}
+      </div>
+      <details class="members-details">
+        <summary><i class="bi bi-people me-1"></i>{{ members|length }} member{% if members|length != 1 %}s{% endif %}</summary>
+        <div class="members-popover">
+          {% for member in members %}<div class="member-line"><span class="member-initial">{{ member.full_name[:1]|upper }}</span><span>{{ member.full_name }}{% if member.id == current_user.id %}<small>you</small>{% endif %}</span></div>{% endfor %}
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <ul class="nav nav-pills group-workspace-tabs" role="tablist" aria-label="Group workspace">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link{% if request.args.get('tab') != 'settle-up' %} active{% endif %}" id="feed-tab" data-bs-toggle="pill" data-bs-target="#feed-pane" type="button" role="tab" aria-controls="feed-pane" aria-selected="{{ 'true' if request.args.get('tab') != 'settle-up' else 'false' }}"><i class="bi bi-journal-text me-2"></i>Hisab Kitab Feed</button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link{% if request.args.get('tab') == 'settle-up' %} active{% endif %}" id="settle-tab" data-bs-toggle="pill" data-bs-target="#settle-pane" type="button" role="tab" aria-controls="settle-pane" aria-selected="{{ 'true' if request.args.get('tab') == 'settle-up' else 'false' }}"><i class="bi bi-arrow-left-right me-2"></i>Settle Up</button>
+    </li>
+  </ul>
+  <div class="tab-content group-tab-content">
+    <section class="tab-pane fade{% if request.args.get('tab') != 'settle-up' %} show active{% endif %}" id="feed-pane" role="tabpanel" aria-labelledby="feed-tab" tabindex="0">
+      <div class="feed-intro"><span class="eyebrow">THE GROUP LEDGER</span><p>Every shared expense, kept together.</p></div>
+      {% if splits %}
+        <section class="split-feed" aria-label="Group split history">
+          {% for split in splits %}
+            <article class="split-message{% if split.created_by == current_user.id %} split-message-own{% else %} split-message-other{% endif %}">
+              <div class="split-avatar">{{ split.creator_name[:1]|upper }}</div>
+              <div class="split-message-body">
+                <div class="split-byline"><strong class="split-sender-name">{{ split.creator_name }}</strong><span class="sender-role{% if split.created_by == current_user.id %} sender-role-own{% endif %}">{% if split.created_by == current_user.id %}YOU{% else %}GROUP MEMBER{% endif %}</span><time>{{ split.created_at.strftime('%b %d · %I:%M %p') }}</time></div>
+                <div class="split-card">
+                  <div class="split-card-heading">
+                    <span class="split-type-label"><i class="bi bi-receipt-cutoff me-1"></i> NEW SPLIT</span>
+                    <div class="split-card-tools">
+                      <span class="split-type-pill">EQUAL SPLIT</span>
+                      {% if split.created_by == current_user.id %}
+                        <button class="split-edit-button" type="button" data-bs-toggle="modal" data-bs-target="#editSplitModal" data-split-id="{{ split.id }}" data-split-title="{{ split.title }}" data-split-amount="{{ '%.2f'|format(split.total_amount) }}" data-member-ids="{{ split.shares|map(attribute='user_id')|join(',') }}" aria-label="Edit {{ split.title }}"><i class="bi bi-pencil"></i></button>
+                        <form class="split-delete-form" method="post" action="{{ url_for('groups.remove_split', group_id=group.id, split_id=split.id) }}" data-confirm-delete>
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <button class="split-delete-button" type="submit" data-loading-text="Deleting split..." aria-label="Delete {{ split.title }}"><i class="bi bi-trash3"></i></button>
+                        </form>
+                      {% endif %}
+                    </div>
+                  </div>
+                  <h2>{{ split.title }}</h2>
+                  <div class="split-total"><span>Total amount</span><strong>{{ split.total_amount|inr }}</strong></div>
+                  <div class="share-breakdown">
+                    <div class="share-heading"><span>SHARED WITH</span><span>{{ split.shares|length }} people</span></div>
+                    {% for share in split.shares %}
+                      <div class="share-line"><span><span class="share-initial">{{ share.full_name[:1]|upper }}</span>{{ share.full_name }}{% if share.user_id == current_user.id %}<small>you</small>{% endif %}</span><strong>{{ share.share_amount|inr }}</strong></div>
+                    {% endfor %}
+                  </div>
+                </div>
+              </div>
+            </article>
+          {% endfor %}
+        </section>
+      {% else %}
+        <section class="feed-empty">
+          <span><i class="bi bi-chat-square-heart"></i></span>
+          <h2>The ledger is clear.</h2>
+          <p>Start the conversation with the first shared expense.</p>
+          <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newSplitModal">Add the first split <i class="bi bi-arrow-right ms-1"></i></button>
+        </section>
+      {% endif %}
+    </section>
+    <section class="tab-pane fade{% if request.args.get('tab') == 'settle-up' %} show active{% endif %}" id="settle-pane" role="tabpanel" aria-labelledby="settle-tab" tabindex="0">
+      <div class="feed-intro"><span class="eyebrow">THE GROUP BALANCE</span><p>Your shared in-and-out, made clear.</p></div>
+      <div class="settle-stat-grid">
+        <article class="settle-stat-card"><span class="settle-stat-icon"><i class="bi bi-receipt"></i></span><span class="settle-stat-label">TOTAL SPLITS</span><strong>{{ settlement_summary.total_splits }}</strong><small>shared ledger entries</small></article>
+        <article class="settle-stat-card"><span class="settle-stat-icon green-stat"><i class="bi bi-cash-stack"></i></span><span class="settle-stat-label">TOTAL GROUP SPEND</span><strong>{{ settlement_summary.total_spend|inr }}</strong><small>across all group splits</small></article>
+      </div>
+      <section class="len-den-card">
+        <div class="settle-section-heading"><div><span class="eyebrow">FULL LEN-DEN SUMMARY</span><h2>Where everyone stands</h2></div><i class="bi bi-bar-chart-line"></i></div>
+        <div class="table-responsive">
+          <table class="table balance-table align-middle mb-0">
+            <thead><tr><th scope="col">MEMBER</th><th scope="col">TOTAL PAID</th><th scope="col">TOTAL SHARE</th><th scope="col">NET BALANCE</th></tr></thead>
+            <tbody>
+              {% for member in settlement_summary.members %}
+                <tr>
+                  <td><span class="balance-member"><span class="member-initial">{{ member.full_name[:1]|upper }}</span>{{ member.full_name }}{% if member.id == current_user.id %}<small>you</small>{% endif %}{% if not member.is_member %}<small class="former-member-label">former</small>{% endif %}</span></td>
+                  <td>{{ member.total_paid|inr }}</td>
+                  <td>{{ member.total_share|inr }}</td>
+                  <td>
+                    {% if member.status == 'gets_back' %}<span class="balance-badge gets-back">Gets back {{ member.net_balance|inr }}</span>
+                    {% elif member.status == 'owes' %}<span class="balance-badge owes">Owes {{ (member.net_balance|abs)|inr }}</span>
+                    {% else %}<span class="balance-badge settled">Settled</span>{% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="your-settle-section">
+        <div class="settle-section-heading"><div><span class="eyebrow">YOUR FINAL SETTLE UP</span><h2>Here’s the clear picture</h2></div><i class="bi bi-arrow-left-right"></i></div>
+        <div class="your-settle-grid">
+          <article class="your-settle-card pay-card">
+            <div class="your-settle-card-head"><span class="direction-icon"><i class="bi bi-arrow-up-right"></i></span><div><h3>You have to pay</h3><p>Your part of the shared ledger</p></div></div>
+            {% if settlement_summary.you_pay %}
+              <div class="settle-pair-list">
+                {% for transfer in settlement_summary.you_pay %}
+                  <div class="settle-payment-option">
+                    <div class="settle-pair"><span><span class="member-initial">{{ transfer.payee_name[:1]|upper }}</span><span><small>PAY TO{% if not transfer.payee_is_member %} · FORMER{% endif %}</small><strong>{{ transfer.payee_name }}</strong></span></span><b>{{ transfer.amount|inr }}</b></div>
+                    <button class="settle-action-button" type="button" data-bs-toggle="modal" data-bs-target="#settlePaymentModal" data-payee-id="{{ transfer.payee_id }}" data-payee-name="{{ transfer.payee_name }}" data-recommended-amount="{{ '%.2f'|format(transfer.amount) }}"><i class="bi bi-check2-circle me-1"></i>Record a payment</button>
+                  </div>
+                {% endfor %}
+              </div>
+            {% else %}
+              <div class="settle-none"><i class="bi bi-check2-circle"></i><span>You don’t owe anyone right now.</span></div>
+            {% endif %}
+          </article>
+          <article class="your-settle-card receive-card">
+            <div class="your-settle-card-head"><span class="direction-icon"><i class="bi bi-arrow-down-left"></i></span><div><h3>To receive from others</h3><p>Members who owe you</p></div></div>
+            {% if settlement_summary.to_receive %}
+              <div class="settle-pair-list">
+                {% for transfer in settlement_summary.to_receive %}
+                  <div class="settle-pair"><span><span class="member-initial">{{ transfer.payer_name[:1]|upper }}</span><span><small>FROM{% if not transfer.payer_is_member %} · FORMER{% endif %}</small><strong>{{ transfer.payer_name }}</strong></span></span><b>{{ transfer.amount|inr }}</b></div>
+                {% endfor %}
+              </div>
+            {% else %}
+              <div class="settle-none"><i class="bi bi-check2-circle"></i><span>No payments are due to you right now.</span></div>
+            {% endif %}
+          </article>
+        </div>
+      </section>
+      <section class="settled-history">
+        <div class="settle-section-heading"><div><span class="eyebrow">SETTLED HISTORY</span><h2>Recent payments</h2></div><i class="bi bi-clock-history"></i></div>
+        {% if settlement_summary.recent_settlements %}
+          <div class="settled-history-list">
+            {% for settlement in settlement_summary.recent_settlements %}
+              <article class="settled-history-row">
+                <span class="settlement-check"><i class="bi bi-check2"></i></span>
+                <div class="settled-history-copy"><strong>{{ settlement.payer_name }} <i class="bi bi-arrow-right"></i> {{ settlement.payee_name }}</strong>{% if settlement.note %}<small>{{ settlement.note }}</small>{% endif %}</div>
+                <div class="settled-history-amount"><strong>{{ settlement.amount|inr }}</strong><time>{{ settlement.settled_at.strftime('%b %d, %I:%M %p') }}</time></div>
+              </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="history-empty">Recorded settle-up payments will appear here.</p>
+        {% endif %}
+      </section>
+    </section>
+  </div>
+</section>
+
+<div class="modal fade group-modal" id="newSplitModal" tabindex="-1" aria-labelledby="newSplitModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div><span class="eyebrow">ADD TO THE GROUP LEDGER</span><h2 class="modal-title" id="newSplitModalLabel">New split</h2></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form method="post" action="{{ url_for('groups.create_split', group_id=group.id) }}">
+        <div class="modal-body split-composer">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="form-label" for="splitTitle">What was it for?</label>
+          <input class="form-control mb-3" id="splitTitle" name="title" type="text" maxlength="180" placeholder="Dinner, groceries, cab..." required>
+          <label class="form-label" for="splitAmount">Total amount <span class="currency-hint">INR</span></label>
+          <div class="input-group split-amount-input"><span class="input-group-text">₹</span><input class="form-control" id="splitAmount" name="amount" type="number" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" required></div>
+          <div class="share-picker-heading"><label class="form-label mb-0">Share with</label><label class="select-all-label"><input type="checkbox" data-select-all-members checked> Select all</label></div>
+          <div class="share-member-picker">
+            {% for member in members %}
+              <label class="share-member-option"><input class="form-check-input" type="checkbox" name="member_ids" value="{{ member.id }}" checked><span class="member-initial">{{ member.full_name[:1]|upper }}</span><span>{{ member.full_name }}{% if member.id == current_user.id %}<small>you</small>{% endif %}</span><i class="bi bi-check-circle-fill selected-indicator"></i></label>
+            {% endfor %}
+          </div>
+          <p class="modal-help"><i class="bi bi-info-circle me-1"></i> The amount is split evenly; any leftover cents are shared fairly.</p>
+        </div>
+        <div class="modal-footer"><button class="btn btn-quiet" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit" data-loading-text="Adding split...">Add split <i class="bi bi-arrow-right ms-1"></i></button></div>
+      </form>
+    </div>
+  </div>
+</div>
+<div class="modal fade group-modal" id="editSplitModal" tabindex="-1" aria-labelledby="editSplitModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div><span class="eyebrow">UPDATE THE GROUP LEDGER</span><h2 class="modal-title" id="editSplitModalLabel">Edit split</h2></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form method="post" action="#" data-edit-split-form data-group-id="{{ group.id }}">
+        <div class="modal-body split-composer">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="form-label" for="editSplitTitle">What was it for?</label>
+          <input class="form-control mb-3" id="editSplitTitle" name="title" type="text" maxlength="180" required>
+          <label class="form-label" for="editSplitAmount">Total amount <span class="currency-hint">INR</span></label>
+          <div class="input-group split-amount-input"><span class="input-group-text">₹</span><input class="form-control" id="editSplitAmount" name="amount" type="number" min="0.01" max="99999999.99" step="0.01" required></div>
+          <div class="share-picker-heading"><label class="form-label mb-0">Share with</label><label class="select-all-label"><input type="checkbox" data-select-all-members> Select all</label></div>
+          <div class="share-member-picker">
+            {% for member in members %}
+              <label class="share-member-option"><input class="form-check-input" type="checkbox" name="member_ids" value="{{ member.id }}"><span class="member-initial">{{ member.full_name[:1]|upper }}</span><span>{{ member.full_name }}{% if member.id == current_user.id %}<small>you</small>{% endif %}</span><i class="bi bi-check-circle-fill selected-indicator"></i></label>
+            {% endfor %}
+          </div>
+          <p class="modal-help"><i class="bi bi-info-circle me-1"></i> Member shares are recalculated evenly, including any leftover cents.</p>
+        </div>
+        <div class="modal-footer"><button class="btn btn-quiet" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit" data-loading-text="Saving changes...">Save changes <i class="bi bi-check2 ms-1"></i></button></div>
+      </form>
+    </div>
+  </div>
+</div>
+<div class="modal fade group-modal" id="settlePaymentModal" tabindex="-1" aria-labelledby="settlePaymentModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div><span class="eyebrow">CLEAR THE LEDGER</span><h2 class="modal-title" id="settlePaymentModalLabel">Record payment</h2></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form method="post" action="{{ url_for('groups.settle_group', group_id=group.id) }}">
+        <div class="modal-body settlement-composer">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="payee_id" id="settlementPayeeId">
+          <p class="settlement-confirm-copy" id="settlementConfirmCopy">You’re recording a payment to a group member.</p>
+          <label class="form-label" for="settlementAmount">Amount paid</label>
+          <div class="input-group split-amount-input"><span class="input-group-text">₹</span><input class="form-control" id="settlementAmount" name="amount" type="number" min="0.01" max="99999999.99" step="0.01" required></div>
+          <p class="modal-help" id="settlementAmountHint">You can record a partial payment up to the suggested amount.</p>
+          <label class="form-label mt-3" for="settlementNote">Note <span class="currency-hint">optional</span></label>
+          <input class="form-control" id="settlementNote" name="note" type="text" maxlength="180" placeholder="e.g. Paid by bank transfer">
+        </div>
+        <div class="modal-footer"><button class="btn btn-quiet" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit" data-loading-text="Recording payment...">Confirm payment <i class="bi bi-check2 ms-1"></i></button></div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

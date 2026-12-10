@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% macro group_card(group) %}
+  <article class="group-card home-group-card" data-group-card data-group-status="{{ group.ledger_status }}">
+    <div class="group-card-top">
+      <span class="group-mark"><i class="bi bi-people-fill"></i></span>
+      <div class="group-card-badges">
+        {% if group.is_new_group %}<span class="group-state-badge badge-new">NEW / SOLO</span>{% endif %}
+        <span class="group-state-badge{% if group.is_unsettled %} badge-unsettled{% else %} badge-settled{% endif %}">{{ "UNSETTLED" if group.is_unsettled else "SETTLED" }}</span>
+      </div>
+    </div>
+    <h3>{{ group.name }}</h3>
+    <div class="group-card-meta">
+      <span><i class="bi bi-people me-1"></i>{{ group.member_count }} member{% if group.member_count != 1 %}s{% endif %}</span>
+      <span><i class="bi bi-receipt me-1"></i>{{ group.split_count }} split{% if group.split_count != 1 %}s{% endif %}</span>
+    </div>
+    <div class="group-card-bottom">
+      <button class="invite-code-copy" type="button" data-copy-code="{{ group.invite_code }}" aria-label="Copy invite code {{ group.invite_code }}"><span>{{ group.invite_code }}</span><i class="bi bi-copy"></i></button>
+      <a class="open-group-link" href="{{ url_for('groups.group_detail', group_id=group.id) }}">Open group <i class="bi bi-arrow-up-right"></i></a>
+    </div>
+  </article>
+{% endmacro %}
+{% block content %}
+<section class="dashboard container">
+  <div class="welcome-row">
+    <div><span class="eyebrow"><span class="eyebrow-dot"></span> YOUR SHARED LEDGERS</span><h1>Welcome back, <em>{{ current_user.full_name.split()[0] }}.</em></h1><p>Your group balances, gathered in one thoughtful place.</p></div>
+    <div class="welcome-seal" aria-hidden="true"><i class="bi bi-flower1"></i><span>ONE DAY<br>AT A TIME</span></div>
+  </div>
+  <div class="group-actions" aria-label="Group actions">
+    <div class="group-action-buttons">
+      <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newGroupModal"><i class="bi bi-plus-lg me-2"></i>New Group</button>
+      <button class="btn btn-outline-group" type="button" data-bs-toggle="modal" data-bs-target="#joinGroupModal"><i class="bi bi-key me-2"></i>Join Group</button>
+    </div>
+  </div>
+  <section class="home-balance-grid" aria-label="Your group balances">
+    <article class="home-balance-card home-balance-pay">
+      <span class="home-balance-icon"><i class="bi bi-arrow-up-right"></i></span>
+      <div><span class="eyebrow">MUJHE PAY KARNA HAI</span><p class="home-balance-value">{{ group_totals.total_pay|inr }}</p><small>Total across all your groups</small></div>
+    </article>
+    <article class="home-balance-card home-balance-receive">
+      <span class="home-balance-icon"><i class="bi bi-arrow-down-left"></i></span>
+      <div><span class="eyebrow">KITNA MUJHE LENA HAI</span><p class="home-balance-value">{{ group_totals.total_receive|inr }}</p><small>Paisa vasooli · Across all groups</small></div>
+    </article>
+  </section>
+  {% set new_groups = groups | selectattr('is_new_group') | list %}
+  {% set unsettled_groups = groups | rejectattr('is_new_group') | selectattr('is_unsettled') | list %}
+  {% set settled_groups = groups | rejectattr('is_new_group') | rejectattr('is_unsettled') | list %}
+  {% set unsettled_count = groups | selectattr('ledger_status', 'equalto', 'unsettled') | list | length %}
+  {% set settled_count = groups | selectattr('ledger_status', 'equalto', 'settled') | list | length %}
+  <section class="groups-section" id="your-groups" data-group-dashboard>
+    <div class="section-heading">
+      <div><span class="eyebrow">SHARED LEDGERS</span><h2>Your Groups <span class="group-count">{{ groups|length }}</span></h2></div>
+      {% if groups %}<div class="group-filter-pills" role="group" aria-label="Filter groups">
+        <button class="active" type="button" data-group-filter="all" aria-pressed="true">All <span>{{ groups|length }}</span></button>
+        <button type="button" data-group-filter="unsettled" aria-pressed="false"{% if unsettled_count == 0 %} disabled{% endif %}>Unsettled <span>{{ unsettled_count }}</span></button>
+        <button type="button" data-group-filter="settled" aria-pressed="false"{% if settled_count == 0 %} disabled{% endif %}>Settled <span>{{ settled_count }}</span></button>
+      </div>{% endif %}
+    </div>
+    {% if groups %}
+      {% if new_groups %}
+        <section class="group-category" data-group-section>
+          <div class="category-heading"><h3>New / Solo Groups</h3><span>Ready to invite your people</span></div>
+          <div class="groups-grid">{% for group in new_groups %}{{ group_card(group) }}{% endfor %}</div>
+        </section>
+      {% endif %}
+      {% if unsettled_groups %}
+        <section class="group-category" data-group-section>
+          <div class="category-heading"><h3>Unsettled Groups</h3><span>There’s still a balance to clear</span></div>
+          <div class="groups-grid">{% for group in unsettled_groups %}{{ group_card(group) }}{% endfor %}</div>
+        </section>
+      {% endif %}
+      {% if settled_groups %}
+        <section class="group-category" data-group-section>
+          <div class="category-heading"><h3>Settled Groups</h3><span>Everyone’s hisab is clear</span></div>
+          <div class="groups-grid">{% for group in settled_groups %}{{ group_card(group) }}{% endfor %}</div>
+        </section>
+      {% endif %}
+    {% else %}
+      <div class="groups-empty">
+        <div class="empty-group-icon"><i class="bi bi-journal-plus"></i></div>
+        <div><h3>Your shared ledger starts here.</h3><p>Create a group for the household, the trip, or whoever you split with.</p></div>
+        <button class="btn btn-outline-group btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#newGroupModal">Create your first group <i class="bi bi-arrow-right ms-1"></i></button>
+      </div>
+    {% endif %}
+  </section>
+</section>
+
+<div class="modal fade group-modal" id="newGroupModal" tabindex="-1" aria-labelledby="newGroupModalLabel" aria-hidden="true"{% if created_group %} data-auto-show="true"{% endif %}>
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      {% if created_group %}
+        <div class="modal-body group-created-state">
+          <button type="button" class="btn-close modal-dismiss" data-bs-dismiss="modal" aria-label="Close"></button>
+          <span class="created-icon"><i class="bi bi-check2"></i></span><span class="eyebrow">YOUR SHARED LEDGER IS READY</span>
+          <h2 id="newGroupModalLabel">{{ created_group.name }}</h2><p>Invite your people with this group code.</p>
+          <div class="created-code-row"><code>{{ created_group.invite_code }}</code><button class="btn btn-primary-soft" type="button" data-copy-code="{{ created_group.invite_code }}"><i class="bi bi-copy me-1"></i>Copy</button></div>
+          <a class="btn btn-primary w-100 mt-3" href="/groups/{{ created_group.id }}">Open your group <i class="bi bi-arrow-right ms-2"></i></a>
+        </div>
+      {% else %}
+        <div class="modal-header">
+          <div><span class="eyebrow">A PLACE TO SHARE THE TAB</span><h2 class="modal-title" id="newGroupModalLabel">Create a group</h2></div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <form method="post" action="/groups/create">
+          <div class="modal-body">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="submission_token" value="{{ group_submission_token }}">
+            <label class="form-label" for="groupName">Group name</label>
+            <input class="form-control" id="groupName" name="name" type="text" minlength="1" maxlength="120" placeholder="e.g. Weekend in Hunza" required>
+            <p class="modal-help"><i class="bi bi-info-circle me-1"></i> You’ll be added as the first member.</p>
+          </div>
+          <div class="modal-footer"><button class="btn btn-quiet" type="button" data-bs-dismiss="modal">Not now</button><button class="btn btn-primary" type="submit" data-loading-text="Creating group...">Create group <i class="bi bi-arrow-right ms-1"></i></button></div>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+<div class="modal fade group-modal" id="joinGroupModal" tabindex="-1" aria-labelledby="joinGroupModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div><span class="eyebrow">PICK UP THE THREAD</span><h2 class="modal-title" id="joinGroupModalLabel">Join a group</h2></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form method="post" action="/groups/join">
+        <div class="modal-body">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="form-label" for="inviteCode">Group invite code</label>
+          <input class="form-control invite-code-input" id="inviteCode" name="invite_code" type="text" minlength="11" maxlength="11" pattern="HK-[A-Za-z2-9]{8}" placeholder="HK-8X4M2PAB" autocomplete="off" autocapitalize="characters" spellcheck="false" title="Enter the 11-character code shown by a group member." required>
+          <p class="modal-help"><i class="bi bi-lock me-1"></i> Ask a group member to share their invite code.</p>
+        </div>
+        <div class="modal-footer"><button class="btn btn-quiet" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit" data-loading-text="Joining group...">Join group <i class="bi bi-arrow-right ms-1"></i></button></div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
