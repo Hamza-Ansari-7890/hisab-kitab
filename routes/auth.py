@@ -85,10 +85,10 @@ def _registration_errors(form):
         errors["phone"] = "Enter a valid phone number (7–15 digits)."
     if username and not USERNAME_PATTERN.fullmatch(username):
         errors["username"] = "Use 3–60 letters, numbers, dots, dashes, or underscores."
-    if len(password) < 10:
-        errors["password"] = "Use at least 10 characters for a stronger password."
-    elif len(password) > 128:
-        errors["password"] = "Use no more than 128 characters for your password."
+    if len(password) < 8:
+        errors["password"] = "Use at least 8 characters for your password."
+    elif len(password) > 120:
+        errors["password"] = "Use no more than 120 characters for your password."
     elif not any(character.islower() for character in password) or not any(
         character.isupper() for character in password
     ) or not any(character.isdigit() for character in password):

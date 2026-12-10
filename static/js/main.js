@@ -87,28 +87,6 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
-  var groupDashboard = document.querySelector("[data-group-dashboard]");
-  if (groupDashboard) {
-    var groupCards = Array.from(groupDashboard.querySelectorAll("[data-group-card]"));
-    var groupSections = Array.from(groupDashboard.querySelectorAll("[data-group-section]"));
-    groupDashboard.querySelectorAll("[data-group-filter]").forEach(function (button) {
-      button.addEventListener("click", function () {
-        var filter = button.dataset.groupFilter;
-        groupCards.forEach(function (card) {
-          card.hidden = filter !== "all" && card.dataset.groupStatus !== filter;
-        });
-        groupSections.forEach(function (section) {
-          section.hidden = !section.querySelector("[data-group-card]:not([hidden])");
-        });
-        groupDashboard.querySelectorAll("[data-group-filter]").forEach(function (filterButton) {
-          var isActive = filterButton === button;
-          filterButton.classList.toggle("active", isActive);
-          filterButton.setAttribute("aria-pressed", isActive ? "true" : "false");
-        });
-      });
-    });
-  }
-
   document.querySelectorAll("[data-confirm-delete]").forEach(function (form) {
     form.addEventListener("submit", function (event) {
       if (!window.confirm("Delete this split? Its shares and balances will be recalculated.")) {

@@ -45,8 +45,8 @@
         </div>
         <div class="mb-2">
           <label class="form-label" for="password">Password</label>
-          <div class="input-icon has-toggle"><i class="bi bi-lock"></i><input class="form-control {% if errors.get('password') %}is-invalid{% endif %}" id="password" name="password" type="password" placeholder="10–128 characters" autocomplete="new-password" minlength="10" maxlength="128" pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9]).{10,128}" title="Include uppercase, lowercase, and number characters." required><button class="password-toggle" type="button" data-password-toggle="password" aria-label="Show password"><i class="bi bi-eye"></i></button></div>
-          <div class="password-guidance {% if errors.get('password') %}text-danger{% endif %}">{% if errors.get('password') %}{{ errors.password }}{% else %}10–128 characters with uppercase, lowercase & a number{% endif %}</div>
+          <div class="input-icon has-toggle"><i class="bi bi-lock"></i><input class="form-control {% if errors.get('password') %}is-invalid{% endif %}" id="password" name="password" type="password" placeholder="8–120 characters" autocomplete="new-password" minlength="8" maxlength="120" pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9]).{8,120}" title="Use 8–120 characters, including uppercase, lowercase, and number characters." required><button class="password-toggle" type="button" data-password-toggle="password" aria-label="Show password"><i class="bi bi-eye"></i></button></div>
+          <div class="password-guidance {% if errors.get('password') %}text-danger{% endif %}">{% if errors.get('password') %}{{ errors.password }}{% else %}8–120 characters with uppercase, lowercase & a number{% endif %}</div>
         </div>
         <button class="btn btn-primary w-100 btn-lg mt-3" type="submit" data-loading-text="Creating account...">Create my account <i class="bi bi-arrow-right ms-2"></i></button>
       </form>

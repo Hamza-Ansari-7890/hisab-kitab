@@ -22,11 +22,8 @@
 {% endmacro %}
 {% block content %}
 <section class="dashboard container">
-  <div class="welcome-row">
-    <div><span class="eyebrow"><span class="eyebrow-dot"></span> YOUR SHARED LEDGERS</span><h1>Welcome back, <em>{{ current_user.full_name.split()[0] }}.</em></h1><p>Your group balances, gathered in one thoughtful place.</p></div>
-    <div class="welcome-seal" aria-hidden="true"><i class="bi bi-flower1"></i><span>ONE DAY<br>AT A TIME</span></div>
-  </div>
-  <div class="group-actions" aria-label="Group actions">
+  <div class="dashboard-header">
+    <div><span class="eyebrow">OVERVIEW</span><h1>Your shared expenses</h1><p>Keep track of group balances and split expenses.</p></div>
     <div class="group-action-buttons">
       <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newGroupModal"><i class="bi bi-plus-lg me-2"></i>New Group</button>
       <button class="btn btn-outline-group" type="button" data-bs-toggle="modal" data-bs-target="#joinGroupModal"><i class="bi bi-key me-2"></i>Join Group</button>
@@ -42,43 +39,16 @@
       <div><span class="eyebrow">KITNA MUJHE LENA HAI</span><p class="home-balance-value">{{ group_totals.total_receive|inr }}</p><small>Paisa vasooli · Across all groups</small></div>
     </article>
   </section>
-  {% set new_groups = groups | selectattr('is_new_group') | list %}
-  {% set unsettled_groups = groups | rejectattr('is_new_group') | selectattr('is_unsettled') | list %}
-  {% set settled_groups = groups | rejectattr('is_new_group') | rejectattr('is_unsettled') | list %}
-  {% set unsettled_count = groups | selectattr('ledger_status', 'equalto', 'unsettled') | list | length %}
-  {% set settled_count = groups | selectattr('ledger_status', 'equalto', 'settled') | list | length %}
-  <section class="groups-section" id="your-groups" data-group-dashboard>
+  <section class="groups-section" id="your-groups">
     <div class="section-heading">
-      <div><span class="eyebrow">SHARED LEDGERS</span><h2>Your Groups <span class="group-count">{{ groups|length }}</span></h2></div>
-      {% if groups %}<div class="group-filter-pills" role="group" aria-label="Filter groups">
-        <button class="active" type="button" data-group-filter="all" aria-pressed="true">All <span>{{ groups|length }}</span></button>
-        <button type="button" data-group-filter="unsettled" aria-pressed="false"{% if unsettled_count == 0 %} disabled{% endif %}>Unsettled <span>{{ unsettled_count }}</span></button>
-        <button type="button" data-group-filter="settled" aria-pressed="false"{% if settled_count == 0 %} disabled{% endif %}>Settled <span>{{ settled_count }}</span></button>
-      </div>{% endif %}
+      <div><span class="eyebrow">YOUR LEDGERS</span><h2>Groups <span class="group-count">{{ groups|length }}</span></h2></div>
     </div>
     {% if groups %}
-      {% if new_groups %}
-        <section class="group-category" data-group-section>
-          <div class="category-heading"><h3>New / Solo Groups</h3><span>Ready to invite your people</span></div>
-          <div class="groups-grid">{% for group in new_groups %}{{ group_card(group) }}{% endfor %}</div>
-        </section>
-      {% endif %}
-      {% if unsettled_groups %}
-        <section class="group-category" data-group-section>
-          <div class="category-heading"><h3>Unsettled Groups</h3><span>There’s still a balance to clear</span></div>
-          <div class="groups-grid">{% for group in unsettled_groups %}{{ group_card(group) }}{% endfor %}</div>
-        </section>
-      {% endif %}
-      {% if settled_groups %}
-        <section class="group-category" data-group-section>
-          <div class="category-heading"><h3>Settled Groups</h3><span>Everyone’s hisab is clear</span></div>
-          <div class="groups-grid">{% for group in settled_groups %}{{ group_card(group) }}{% endfor %}</div>
-        </section>
-      {% endif %}
+      <div class="groups-grid">{% for group in groups %}{{ group_card(group) }}{% endfor %}</div>
     {% else %}
       <div class="groups-empty">
         <div class="empty-group-icon"><i class="bi bi-journal-plus"></i></div>
-        <div><h3>Your shared ledger starts here.</h3><p>Create a group for the household, the trip, or whoever you split with.</p></div>
+        <div><h3>No groups yet</h3><p>Create a group or join one with an invite code.</p></div>
         <button class="btn btn-outline-group btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#newGroupModal">Create your first group <i class="bi bi-arrow-right ms-1"></i></button>
       </div>
     {% endif %}
