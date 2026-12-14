@@ -1,4 +1,4 @@
-const CACHE_NAME = "hisab-kitab-static-v1";
+const CACHE_NAME = "hisab-kitab-static-v2";
 const PRECACHE_URLS = [
   "/offline",
   "/static/manifest.json",
@@ -6,28 +6,45 @@ const PRECACHE_URLS = [
   "/static/js/main.js",
   "/static/js/pwa.js",
   "/static/icons/icon-180.png",
-  "/static/icons/icon-192.png",
+  "/static/icons/icon-192x192.png",
   "/static/icons/icon-512.png"
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS))
+    Promise.all([
+      caches.open(CACHE_NAME).then((cache) =>
+        Promise.all(
+          PRECACHE_URLS.map((url) =>
+            fetch(new Request(url, { cache: "reload", redirect: "error" })).then(
+              (response) => {
+                if (response.status !== 200 || response.type !== "basic" || response.redirected) {
+                  throw new Error("PWA precache request failed: " + url);
+                }
+                return cache.put(url, response);
+              }
+            )
+          )
+        )
+      ),
+      self.skipWaiting()
+    ])
   );
-  self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((names) =>
-      Promise.all(
-        names
-          .filter((name) => name.startsWith("hisab-kitab-static-") && name !== CACHE_NAME)
-          .map((name) => caches.delete(name))
-      )
-    )
+    Promise.all([
+      caches.keys().then((names) =>
+        Promise.all(
+          names
+            .filter((name) => name.startsWith("hisab-kitab-static-") && name !== CACHE_NAME)
+            .map((name) => caches.delete(name))
+        )
+      ),
+      self.clients.claim()
+    ])
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
@@ -51,7 +68,7 @@ self.addEventListener("fetch", (event) => {
     const cachePromise = caches.open(CACHE_NAME);
     const networkUpdate = cachePromise.then((cache) =>
       fetch(request).then((response) => {
-        if (response.ok && response.type === "basic") {
+        if (response.status === 200 && response.type === "basic" && !response.redirected) {
           return cache.put(request, response.clone()).then(() => response);
         }
         return response;

@@ -7,8 +7,10 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
-  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-180.png') }}">
+  <meta name="apple-mobile-web-app-title" content="Hisab Kitab">
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/icon-180.png">
+  <link rel="apple-touch-icon" sizes="192x192" href="/static/icons/icon-192x192.png">
   <title>{% block title %}Hisab Kitab{% endblock %} · Hisab Kitab</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -60,7 +62,7 @@
     {% block content %}{% endblock %}
   </main>
   <aside class="pwa-install-banner container" id="pwaInstallBanner" hidden aria-live="polite">
-    <span id="pwaInstallMessage"></span>
+    <span class="pwa-install-message" id="pwaInstallMessage"></span>
     <button class="btn btn-primary-soft btn-sm" id="pwaInstallButton" type="button" hidden>Install App</button>
     <button class="btn-close" id="pwaInstallDismiss" type="button" aria-label="Dismiss install message"></button>
   </aside>

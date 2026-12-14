@@ -1,7 +1,15 @@
 import click
 import secrets
 
-from flask import Flask, redirect, render_template, send_from_directory, session, url_for
+from flask import (
+    Flask,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 from flask_login import LoginManager, current_user, login_required
 
 from config import Config
@@ -41,6 +49,8 @@ def create_app(config_class=Config):
 
     @app.after_request
     def add_security_headers(response):
+        if request.path == "/static/manifest.json" and response.status_code == 200:
+            response.headers["Content-Type"] = "application/manifest+json"
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -90,6 +100,7 @@ def create_app(config_class=Config):
     @app.get("/sw.js")
     def service_worker():
         response = send_from_directory(app.static_folder, "sw.js")
+        response.headers["Content-Type"] = "application/javascript; charset=utf-8"
         response.headers["Service-Worker-Allowed"] = "/"
         response.headers["Cache-Control"] = "no-cache"
         return response
