@@ -36,9 +36,6 @@ class CacheTests(unittest.TestCase):
         set_cache("group_detail:8:10", {"group": 8})
         set_cache("homepage_summary:7", {"groups": []})
         set_cache("homepage_summary:10", {"groups": []})
-        set_cache("notification_summary:7", {"unread_count": 1})
-        set_cache("notification_feed:7:all", [{"id": 3}])
-        set_cache("notification_summary:10", {"unread_count": 2})
 
         invalidate_group_cache(8)
         self.assertIsNone(get_cache("group_detail:8:7"))
@@ -48,11 +45,8 @@ class CacheTests(unittest.TestCase):
 
         invalidate_user_cache(7)
         self.assertIsNone(get_cache("homepage_summary:7"))
-        self.assertIsNone(get_cache("notification_summary:7"))
-        self.assertIsNone(get_cache("notification_feed:7:all"))
         self.assertIsNone(get_cache("group_detail:9:7"))
         self.assertIsNotNone(get_cache("homepage_summary:10"))
-        self.assertIsNotNone(get_cache("notification_summary:10"))
 
     def test_invalidation_prevents_inflight_stale_read_from_being_cached(self):
         key = "group_detail:8:7"

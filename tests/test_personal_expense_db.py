@@ -174,16 +174,17 @@ class PersonalExpenseDatabaseTests(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                sql.startswith("CREATE TABLE IF NOT EXISTS notification_preferences")
+                sql.startswith("CREATE TABLE IF NOT EXISTS push_subscriptions")
                 for sql in schema_statements
             )
         )
         self.assertTrue(
             any(
-                sql.startswith("CREATE TABLE IF NOT EXISTS notifications")
+                sql.startswith("CREATE TABLE IF NOT EXISTS push_monthly_digests")
                 for sql in schema_statements
             )
         )
+        self.assertIn("DROP TABLE IF EXISTS notifications", schema_statements)
         migrations.assert_called_once_with(cursor)
         self.assertEqual(connection.commits, 1)
         self.assertEqual(connection.closes, 1)

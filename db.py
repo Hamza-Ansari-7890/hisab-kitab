@@ -1345,163 +1345,33 @@ def close_udhari_entry(lender_id, udhari_id):
         connection.rollback()
 
 
-def get_notification_tones(user_ids):
-    user_ids = list(dict.fromkeys(user_ids))
-    if not user_ids:
-        return {}
-
-    placeholders = ", ".join(["%s"] * len(user_ids))
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            """SELECT user_id, tone FROM notification_preferences
-               WHERE user_id IN ({})""".format(placeholders),
-            tuple(user_ids),
-        )
-        return {row["user_id"]: row["tone"] for row in cursor.fetchall()}
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def get_notification_center_data(user_id, filter_name):
-    filters = {
-        "all": "",
-        "unread": " AND is_read = 0",
-        "monthly": " AND event_type = 'MONTHLY_VASOOLI'",
-    }
-    if filter_name not in filters:
-        raise ValueError("Choose a valid notification filter.")
-
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            """SELECT
-                   (SELECT COUNT(*) FROM notifications
-                    WHERE user_id = %s AND is_read = 0) AS unread_count,
-                   COALESCE(
-                       (SELECT tone FROM notification_preferences
-                        WHERE user_id = %s),
-                       'CHEEKY'
-                   ) AS tone""",
-            (user_id, user_id),
-        )
-        summary = cursor.fetchone()
-        cursor.execute(
-            """SELECT id, event_type, meme_tag, tone, title, message,
-                      is_read, period_key, created_at
-               FROM notifications
-               WHERE user_id = %s{}
-               ORDER BY created_at DESC, id DESC
-               LIMIT 100""".format(filters[filter_name]),
-            (user_id,),
-        )
-        return {"summary": summary, "notifications": cursor.fetchall()}
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def get_notification_summary_data(user_id):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            """SELECT
-                   (SELECT COUNT(*) FROM notifications
-                    WHERE user_id = %s AND is_read = 0) AS unread_count,
-                   COALESCE(
-                       (SELECT tone FROM notification_preferences
-                        WHERE user_id = %s),
-                       'CHEEKY'
-                   ) AS tone""",
-            (user_id, user_id),
-        )
-        return cursor.fetchone()
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def set_notification_tone(user_id, tone):
-    if tone not in ("CLEAN", "CHEEKY"):
-        raise ValueError("Choose Clean or Cheeky notification tone.")
+def upsert_push_subscription(
+    user_id, endpoint, endpoint_hash, p256dh_key, auth_key, user_agent
+):
     connection = get_connection()
     try:
         cursor = connection.cursor()
         cursor.execute(
-            """INSERT INTO notification_preferences (user_id, tone)
-               VALUES (%s, %s)
-               ON DUPLICATE KEY UPDATE tone = VALUES(tone)""",
-            (user_id, tone),
-        )
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def create_notification_batch(notification_rows):
-    if not notification_rows:
-        return 0
-
-    connection = get_connection()
-    try:
-        cursor = connection.cursor()
-        cursor.executemany(
-            """INSERT INTO notifications
-               (user_id, event_type, meme_tag, tone, title, message, period_key)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-            [
-                (
-                    row["user_id"],
-                    row["event_type"],
-                    row["meme_tag"],
-                    row["tone"],
-                    row["title"],
-                    row["message"],
-                    row.get("period_key"),
-                )
-                for row in notification_rows
-            ],
-        )
-        inserted_count = cursor.rowcount
-        connection.commit()
-        return inserted_count
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def create_monthly_vasooli_notification(notification):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor()
-        cursor.execute(
-            """INSERT INTO notifications
-               (user_id, event_type, meme_tag, tone, title, message, period_key)
-               VALUES (%s, 'MONTHLY_VASOOLI', %s, %s, %s, %s, %s)
-               ON DUPLICATE KEY UPDATE id = id""",
+            """INSERT INTO push_subscriptions
+               (user_id, endpoint, endpoint_hash, p256dh_key, auth_key, user_agent)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON DUPLICATE KEY UPDATE
+                   user_id = VALUES(user_id),
+                   endpoint = VALUES(endpoint),
+                   p256dh_key = VALUES(p256dh_key),
+                   auth_key = VALUES(auth_key),
+                   user_agent = VALUES(user_agent),
+                   updated_at = CURRENT_TIMESTAMP""",
             (
-                notification["user_id"],
-                notification["meme_tag"],
-                notification["tone"],
-                notification["title"],
-                notification["message"],
-                notification["period_key"],
+                user_id,
+                endpoint,
+                endpoint_hash,
+                p256dh_key,
+                auth_key,
+                user_agent,
             ),
         )
-        inserted = cursor.rowcount > 0
         connection.commit()
-        return inserted
     except Exception:
         connection.rollback()
         raise
@@ -1510,18 +1380,18 @@ def create_monthly_vasooli_notification(notification):
         connection.rollback()
 
 
-def mark_notification_read(user_id, notification_id):
+def delete_push_subscription(user_id, endpoint_hash):
     connection = get_connection()
     try:
         cursor = connection.cursor()
         cursor.execute(
-            """UPDATE notifications SET is_read = 1
-               WHERE id = %s AND user_id = %s AND is_read = 0""",
-            (notification_id, user_id),
+            """DELETE FROM push_subscriptions
+               WHERE user_id = %s AND endpoint_hash = %s""",
+            (user_id, endpoint_hash),
         )
-        updated = cursor.rowcount > 0
+        deleted = cursor.rowcount > 0
         connection.commit()
-        return updated
+        return deleted
     except Exception:
         connection.rollback()
         raise
@@ -1530,18 +1400,109 @@ def mark_notification_read(user_id, notification_id):
         connection.rollback()
 
 
-def mark_all_notifications_read(user_id):
+def get_push_subscriptions_for_users(user_ids):
+    unique_user_ids = list(dict.fromkeys(user_ids))
+    if not unique_user_ids:
+        return []
+
+    connection = get_connection()
+    try:
+        cursor = connection.cursor(dictionary=True)
+        subscriptions = []
+        for offset in range(0, len(unique_user_ids), 500):
+            batch = unique_user_ids[offset : offset + 500]
+            placeholders = ", ".join(["%s"] * len(batch))
+            cursor.execute(
+                """SELECT user_id, endpoint, endpoint_hash, p256dh_key, auth_key
+                   FROM push_subscriptions
+                   WHERE user_id IN ({})""".format(placeholders),
+                tuple(batch),
+            )
+            subscriptions.extend(cursor.fetchall())
+        return subscriptions
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def get_push_subscriber_user_ids():
     connection = get_connection()
     try:
         cursor = connection.cursor()
         cursor.execute(
-            """UPDATE notifications SET is_read = 1
-               WHERE user_id = %s AND is_read = 0""",
-            (user_id,),
+            "SELECT DISTINCT user_id FROM push_subscriptions ORDER BY user_id"
         )
-        updated_count = cursor.rowcount
+        return [row[0] for row in cursor.fetchall()]
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def claim_push_monthly_digest(user_id, month_year, total_amount):
+    connection = get_connection()
+    try:
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """INSERT IGNORE INTO push_monthly_digests
+               (user_id, month_year, total_amount, status)
+               VALUES (%s, %s, %s, 'PENDING')""",
+            (user_id, month_year, total_amount),
+        )
+        if cursor.rowcount == 1:
+            connection.commit()
+            return True
+
+        cursor.execute(
+            """SELECT status,
+                      started_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 10 MINUTE)
+                          AS is_stale
+               FROM push_monthly_digests
+               WHERE user_id = %s AND month_year = %s
+               FOR UPDATE""",
+            (user_id, month_year),
+        )
+        digest = cursor.fetchone()
+        if digest is None:
+            connection.commit()
+            return False
+        if digest["status"] == "SENT":
+            connection.commit()
+            return False
+        if digest["status"] != "FAILED" and not digest["is_stale"]:
+            connection.commit()
+            return False
+
+        cursor.execute(
+            """UPDATE push_monthly_digests
+               SET total_amount = %s, status = 'PENDING',
+                   started_at = CURRENT_TIMESTAMP, sent_at = NULL
+               WHERE user_id = %s AND month_year = %s""",
+            (total_amount, user_id, month_year),
+        )
+        claimed = cursor.rowcount == 1
         connection.commit()
-        return updated_count
+        return claimed
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def finish_push_monthly_digest(user_id, month_year, succeeded):
+    status = "SENT" if succeeded else "FAILED"
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """UPDATE push_monthly_digests
+               SET status = %s,
+                   sent_at = CASE WHEN %s = 'SENT' THEN CURRENT_TIMESTAMP ELSE NULL END
+               WHERE user_id = %s AND month_year = %s""",
+            (status, status, user_id, month_year),
+        )
+        connection.commit()
     except Exception:
         connection.rollback()
         raise

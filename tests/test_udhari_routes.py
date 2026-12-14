@@ -72,13 +72,6 @@ class UdhariRouteTests(unittest.TestCase):
     def setUp(self):
         clear_all_cache()
         self.app = app_module.create_app(TestConfig)
-        badge_patcher = patch.object(
-            app_module,
-            "get_notification_summary",
-            return_value={"unread_count": 0, "tone": "CHEEKY"},
-        )
-        badge_patcher.start()
-        self.addCleanup(badge_patcher.stop)
         self.client = self.app.test_client()
         with self.client.session_transaction() as session:
             session["_user_id"] = "7"
@@ -114,7 +107,7 @@ class UdhariRouteTests(unittest.TestCase):
             ) as add_entry, patch.object(
                 udhari_routes, "invalidate_udhari_cache"
             ) as invalidate, patch.object(
-                udhari_routes, "create_event_notifications"
+                udhari_routes, "push_event_notifications"
             ):
                 response = self.client.post(
                     "/udhari/add",
@@ -156,7 +149,7 @@ class UdhariRouteTests(unittest.TestCase):
                 udhari_routes, "invalidate_udhari_cache"
             ) as invalidate, patch.object(
                 udhari_routes,
-                "create_event_notifications",
+                "push_event_notifications",
             ), patch.object(
                 udhari_routes,
                 "get_udhari_dashboard",

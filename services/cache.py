@@ -29,10 +29,7 @@ def _cache_scope(key):
         "udhari_summary",
         "udhari_log",
         "vasooli_breakdown",
-        "notification_summary",
     ):
-        return "user", parts[1], None
-    if len(parts) == 3 and parts[0] == "notification_feed":
         return "user", parts[1], None
     if len(parts) == 3 and parts[0] == "group_detail":
         return "user_group", parts[2], parts[1]

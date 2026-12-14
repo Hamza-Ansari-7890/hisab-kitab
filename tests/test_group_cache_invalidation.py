@@ -31,13 +31,6 @@ class GroupWriteCacheInvalidationTests(unittest.TestCase):
     def setUp(self):
         clear_all_cache()
         self.app = app_module.create_app(TestConfig)
-        badge_patcher = patch.object(
-            app_module,
-            "get_notification_summary",
-            return_value={"unread_count": 0, "tone": "CHEEKY"},
-        )
-        badge_patcher.start()
-        self.addCleanup(badge_patcher.stop)
         self.client = self.app.test_client()
         with self.client.session_transaction() as session:
             session["_user_id"] = "7"
@@ -82,7 +75,7 @@ class GroupWriteCacheInvalidationTests(unittest.TestCase):
                                 ),
                                 [],
                             ),
-                        ), patch.object(groups, "create_event_notifications"):
+                        ), patch.object(groups, "push_event_notifications"):
                             with self.client.session_transaction() as session:
                                 if path == "/groups/create":
                                     session["group_create_tokens"] = ["form-token"]
@@ -185,7 +178,7 @@ class GroupWriteCacheInvalidationTests(unittest.TestCase):
                         "already_joined": False,
                     },
                 ), patch.object(
-                    groups, "create_event_notifications"
+                    groups, "push_event_notifications"
                 ) as create_notifications:
                     response = self.client.post(
                         "/groups/join",
@@ -203,6 +196,7 @@ class GroupWriteCacheInvalidationTests(unittest.TestCase):
                                 "context": {
                                     "member_name": "Test User",
                                     "group_name": "Weekend",
+                                    "group_id": 8,
                                 },
                             }
                         ],
@@ -225,7 +219,7 @@ class GroupWriteCacheInvalidationTests(unittest.TestCase):
                 ), patch.object(groups, "create_group_split"), patch.object(
                     groups, "get_group_members", return_value=members
                 ), patch.object(
-                    groups, "create_event_notifications"
+                    groups, "push_event_notifications"
                 ) as create_notifications:
                     response = self.client.post(
                         "/groups/8/splits/create",
@@ -240,6 +234,7 @@ class GroupWriteCacheInvalidationTests(unittest.TestCase):
                                 "context": {
                                     "actor_name": "Test User",
                                     "group_name": "Weekend",
+                                    "group_id": 8,
                                     "split_title": "Dinner",
                                     "amount": Decimal("100.00"),
                                     "member_share": Decimal("50.00"),
@@ -272,7 +267,7 @@ class GroupWriteCacheInvalidationTests(unittest.TestCase):
                             "udhari_items": [],
                         }
                     },
-                ), patch.object(app_module, "ensure_monthly_vasooli_digest"):
+                ):
                     self.client.get("/")
                     self.client.get("/")
                 self.assertEqual(load_overview.call_count, 1)
@@ -290,7 +285,7 @@ class GroupWriteCacheInvalidationTests(unittest.TestCase):
                             "udhari_items": [],
                         }
                     },
-                ), patch.object(app_module, "ensure_monthly_vasooli_digest"):
+                ):
                     self.client.get("/")
                 self.assertEqual(load_overview.call_count, 2)
 
@@ -327,8 +322,6 @@ class GroupWriteCacheInvalidationTests(unittest.TestCase):
                 app_module, "get_user_group_overview", return_value=overview
             ), patch.object(
                 app_module, "get_udhari_dashboard", return_value=dashboard
-            ), patch.object(
-                app_module, "ensure_monthly_vasooli_digest"
             ):
                 response = self.client.get("/")
 

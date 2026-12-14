@@ -24,8 +24,9 @@
 <section class="dashboard container">
   <div class="dashboard-header">
     <div><span class="eyebrow">OVERVIEW</span><h1>Your shared expenses</h1><p>Keep track of group balances and split expenses.</p></div>
+  </div>
+  <div class="home-action-bar" aria-label="Group actions">
     <div class="group-action-buttons">
-      <a class="btn btn-outline-group" href="{{ url_for('expenses.index') }}"><i class="bi bi-wallet2 me-2"></i>Personal Expenses</a>
       <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newGroupModal"><i class="bi bi-plus-lg me-2"></i>New Group</button>
       <button class="btn btn-outline-group" type="button" data-bs-toggle="modal" data-bs-target="#joinGroupModal"><i class="bi bi-key me-2"></i>Join Group</button>
     </div>

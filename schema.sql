@@ -171,29 +171,34 @@ CREATE TABLE IF NOT EXISTS udhari_settlements (
         FOREIGN KEY (lender_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS notification_preferences (
+DROP TABLE IF EXISTS notifications;
+DROP TABLE IF EXISTS notification_preferences;
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     user_id BIGINT UNSIGNED NOT NULL,
-    tone VARCHAR(16) NOT NULL DEFAULT 'CHEEKY',
+    endpoint TEXT NOT NULL,
+    endpoint_hash CHAR(64) NOT NULL,
+    p256dh_key VARCHAR(255) NOT NULL,
+    auth_key VARCHAR(255) NOT NULL,
+    user_agent VARCHAR(255) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (user_id),
-    CONSTRAINT fk_notification_preferences_user
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_push_subscriptions_endpoint_hash (endpoint_hash),
+    KEY idx_push_subscriptions_user_id (user_id),
+    CONSTRAINT fk_push_subscriptions_user
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS notifications (
-    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+CREATE TABLE IF NOT EXISTS push_monthly_digests (
     user_id BIGINT UNSIGNED NOT NULL,
-    event_type VARCHAR(50) NOT NULL,
-    meme_tag VARCHAR(120) NOT NULL,
-    tone VARCHAR(16) NOT NULL DEFAULT 'CHEEKY',
-    title VARCHAR(160) NOT NULL,
-    message VARCHAR(400) NOT NULL,
-    is_read TINYINT(1) NOT NULL DEFAULT 0,
-    period_key CHAR(7) NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_notifications_user_event_period (user_id, event_type, period_key),
-    KEY idx_notifications_user_read_created (user_id, is_read, created_at),
-    CONSTRAINT fk_notifications_user
+    month_year CHAR(7) NOT NULL,
+    total_amount DECIMAL(10, 2) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+    started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sent_at TIMESTAMP NULL,
+    PRIMARY KEY (user_id, month_year),
+    CONSTRAINT fk_push_monthly_digests_user
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

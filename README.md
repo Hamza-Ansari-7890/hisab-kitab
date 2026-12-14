@@ -108,17 +108,35 @@ use per-user cache-aside keys. New entries, repayments, and closures invalidate
 those keys and the homepage summary; existing group-write invalidation also
 clears the combined vasooli cache for every affected group member.
 
-## Meme notifications
+## Device push notifications
 
-Run `python -m flask --app app init-db` after deployment to create the
-notification and tone-preference tables. Signed-in users can review all, unread,
-or monthly vasooli updates from the notification bell and choose a saved Clean
-/ Veg or Cheeky tone. Group split, membership, and settlement changes, Udhari
-entries and repayments, and blocked budget overruns generate notifications.
-The homepage creates at most one monthly vasooli digest per user and month;
-database uniqueness keeps this idempotent across worker restarts. Notification
-feeds and unread counts use the server-side TTL cache, invalidated when an
-alert is created, read, or the user's tone changes.
+The app sends cheeky web-push alerts for group splits and joins, settlements,
+Udhari entries, blocked budget overruns, and monthly vasooli reminders. Users
+enable notifications separately on each browser/device from the navigation
+menu. On iPhone and iPad, first install Hisab Kitab from Safari using **Share →
+Add to Home Screen**, then enable notifications from the installed app (iOS
+16.4 or newer).
+
+Install dependencies and generate a VAPID key pair locally:
+
+```powershell
+python -m pip install -r requirements.txt
+python -c "from base64 import urlsafe_b64encode; from cryptography.hazmat.primitives import serialization; from py_vapid import Vapid; key=Vapid(); key.generate_keys(); private=key.private_key.private_numbers().private_value.to_bytes(32, 'big'); public=key.public_key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint); print('VAPID_PRIVATE_KEY='+urlsafe_b64encode(private).decode().rstrip('=')); print('VAPID_PUBLIC_KEY='+urlsafe_b64encode(public).decode().rstrip('='))"
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Set the generated values as `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, and
+`CRON_SECRET` environment variables in Render (and `VAPID_SUBJECT`, such as
+`mailto:admin@example.com`). Keep the private key and cron secret only in
+server environment settings; only the public key is sent to the browser. The
+monthly scheduler should `POST /api/push/monthly-vasooli` with the
+`X-Cron-Key: <CRON_SECRET>` header. Monthly digest claims are stored per user
+and month so retries do not duplicate delivered reminders; failed attempts
+can be retried. Expired push endpoints (`404`/`410`) are removed automatically.
+
+Run `python -m flask --app app init-db` after deployment. It removes the
+obsolete in-app notification tables and creates the device subscription and
+monthly digest tables without changing group, expense, or Udhari data.
 
 ## GitHub push checklist
 

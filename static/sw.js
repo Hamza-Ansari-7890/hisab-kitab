@@ -1,10 +1,11 @@
-const CACHE_NAME = "hisab-kitab-static-v2";
+const CACHE_NAME = "hisab-kitab-static-v3";
 const PRECACHE_URLS = [
   "/offline",
   "/static/manifest.json",
   "/static/css/custom.css",
   "/static/js/main.js",
   "/static/js/pwa.js",
+  "/static/js/push.js",
   "/static/icons/icon-180.png",
   "/static/icons/icon-192x192.png",
   "/static/icons/icon-512.png"
@@ -81,4 +82,50 @@ self.addEventListener("fetch", (event) => {
       })
     );
   }
+});
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  if (event.data) {
+    const raw = event.data.text();
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") payload = parsed;
+    } catch (error) {
+      payload = { body: raw };
+    }
+  }
+  const title = payload.title || "Hisab Kitab";
+  const options = {
+    body: payload.body || "Your ledger has a new update.",
+    icon: payload.icon || "/static/icons/icon-192x192.png",
+    badge: payload.badge || "/static/icons/icon-180.png",
+    tag: payload.tag || "hisab-kitab-update",
+    data: { url: payload.url || "/" },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    let target = new URL(
+      event.notification.data?.url || "/",
+      self.location.origin
+    );
+    if (target.origin !== self.location.origin) {
+      target = new URL("/", self.location.origin);
+    }
+
+    const windows = await self.clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+    for (const client of windows) {
+      if (new URL(client.url).origin !== self.location.origin) continue;
+      if ("navigate" in client) await client.navigate(target.href);
+      return client.focus();
+    }
+    return self.clients.openWindow(target.href);
+  })());
 });

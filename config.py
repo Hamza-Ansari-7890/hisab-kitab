@@ -35,6 +35,10 @@ class Config:
         "yes",
     }
     CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "45"))
+    VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "").strip()
+    VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
+    VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "mailto:admin@example.com").strip()
+    CRON_SECRET = os.getenv("CRON_SECRET", "")
 
     @classmethod
     def validate(cls):

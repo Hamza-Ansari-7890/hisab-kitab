@@ -12,7 +12,7 @@ from db import (
 )
 from services.cache import invalidate_udhari_cache
 from services.currency import format_inr
-from services.meme_notifications import create_event_notifications
+from services.push_notifications import push_event_notifications
 from services.personal_budget import today_in_india
 from services.udhari import get_udhari_dashboard
 
@@ -130,7 +130,7 @@ def add():
         return _redirect_to_tracker()
 
     invalidate_udhari_cache(current_user.id)
-    create_event_notifications(
+    push_event_notifications(
         "UDHARI_ADDED",
         [
             {
@@ -182,7 +182,7 @@ def settle(udhari_id):
         return _redirect_to_tracker()
 
     invalidate_udhari_cache(current_user.id)
-    create_event_notifications(
+    push_event_notifications(
         "SETTLEMENT_MADE",
         [
             {

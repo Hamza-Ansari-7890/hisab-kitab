@@ -37,7 +37,7 @@ from services.cache import (
     set_cache,
 )
 from services.settlements import build_group_page_settlement_summary
-from services.meme_notifications import create_event_notifications
+from services.push_notifications import push_event_notifications
 
 groups_bp = Blueprint("groups", __name__, url_prefix="/groups")
 INVITE_CODE_PATTERN = re.compile(r"^HK-[A-Z2-9]{8}$")
@@ -108,7 +108,7 @@ def join():
         return redirect(url_for("home"))
 
     members = _invalidate_group_and_members(group["id"], current_user.id)
-    create_event_notifications(
+    push_event_notifications(
         "MEMBER_JOINED",
         [
             {
@@ -116,6 +116,7 @@ def join():
                 "context": {
                     "member_name": current_user.full_name,
                     "group_name": group["name"],
+                    "group_id": group["id"],
                 },
             }
             for member in members
@@ -241,7 +242,7 @@ def create_split(group_id):
 
     members = _invalidate_group_and_members(group_id)
     member_names = {member["id"]: member["full_name"] for member in members}
-    create_event_notifications(
+    push_event_notifications(
         "SPLIT_CREATED",
         [
             {
@@ -249,6 +250,7 @@ def create_split(group_id):
                 "context": {
                     "actor_name": current_user.full_name,
                     "group_name": group["name"],
+                    "group_id": group_id,
                     "split_title": title,
                     "amount": total_amount,
                     "member_share": share_amount,
@@ -294,7 +296,7 @@ def edit_split(group_id, split_id):
         flash(str(error), "danger")
     else:
         members = _invalidate_group_and_members(group_id)
-        create_event_notifications(
+        push_event_notifications(
             "SPLIT_EDITED",
             [
                 {
@@ -302,6 +304,7 @@ def edit_split(group_id, split_id):
                     "context": {
                         "actor_name": current_user.full_name,
                         "group_name": group["name"],
+                        "group_id": group_id,
                         "split_title": title,
                         "amount": total_amount,
                     },
@@ -331,7 +334,7 @@ def remove_split(group_id, split_id):
     else:
         members = _invalidate_group_and_members(group_id)
         if deleted_split is not None:
-            create_event_notifications(
+            push_event_notifications(
                 "SPLIT_DELETED",
                 [
                     {
@@ -339,6 +342,7 @@ def remove_split(group_id, split_id):
                         "context": {
                             "actor_name": current_user.full_name,
                             "group_name": group["name"],
+                            "group_id": group_id,
                             "split_title": deleted_split["title"],
                             "amount": deleted_split["total_amount"],
                         },
@@ -412,13 +416,14 @@ def settle_group(group_id):
             "context": {
                 "payer_name": current_user.full_name,
                 "context_name": group["name"],
+                "group_id": group_id,
                 "amount": amount,
             },
         }
         for user_id in (current_user.id, payee_id)
         if user_id in member_ids
     ]
-    create_event_notifications("SETTLEMENT_MADE", recipients)
+    push_event_notifications("SETTLEMENT_MADE", recipients)
     flash("Payment recorded. The group balances have been updated.", "success")
     return redirect(url_for("groups.group_detail", group_id=group_id, tab="settle-up"))
 

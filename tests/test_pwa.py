@@ -45,6 +45,8 @@ class ProgressiveWebAppTests(unittest.TestCase):
         self.assertIn('request.mode === "navigate"', worker_source)
         self.assertIn('redirect: "error"', worker_source)
         self.assertIn("!response.redirected", worker_source)
+        self.assertIn('self.addEventListener("push"', worker_source)
+        self.assertIn('self.addEventListener("notificationclick"', worker_source)
         worker_response.close()
 
         offline_response = self.client.get("/offline")
@@ -73,6 +75,19 @@ class ProgressiveWebAppTests(unittest.TestCase):
         self.assertIn("Open this page in Safari", source)
         self.assertIn("Add to Home Screen", source)
         script.close()
+
+    def test_device_push_script_is_public_and_old_inbox_route_is_removed(self):
+        response = self.client.get("/static/js/push.js")
+        self.assertEqual(response.status_code, 200)
+        script = response.get_data(as_text=True)
+        self.assertIn("/api/push/subscribe", script)
+        self.assertIn("/api/push/unsubscribe", script)
+        self.assertIn("Add to Home Screen", script)
+        response.close()
+
+        inbox = self.client.get("/notifications")
+        self.assertEqual(inbox.status_code, 404)
+        inbox.close()
 
 
 if __name__ == "__main__":

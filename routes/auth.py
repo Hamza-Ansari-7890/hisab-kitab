@@ -31,7 +31,10 @@ def _csrf_token():
 @auth_bp.before_app_request
 def protect_post_requests():
     if request.method == "POST":
+        if request.endpoint == "push.monthly_vasooli":
+            return None
         supplied = request.form.get("csrf_token", "")
+        supplied = supplied or request.headers.get("X-CSRF-Token", "")
         expected = session.get("_csrf_token", "")
         if not expected or not secrets.compare_digest(supplied, expected):
             flash("Your session expired. Please try again.", "warning")

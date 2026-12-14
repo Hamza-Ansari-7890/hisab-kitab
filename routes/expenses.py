@@ -11,7 +11,7 @@ from db import (
 )
 from services.cache import invalidate_personal_expense_cache
 from services.currency import format_inr
-from services.meme_notifications import create_event_notifications
+from services.push_notifications import push_event_notifications
 from services.personal_budget import (
     MAX_AMOUNT,
     PERSONAL_EXPENSE_CATEGORIES,
@@ -147,7 +147,7 @@ def add():
         )
     except BudgetGuardError as error:
         invalidate_personal_expense_cache(current_user.id, month_year)
-        create_event_notifications(
+        push_event_notifications(
             "BUDGET_EXCEEDED",
             [
                 {
