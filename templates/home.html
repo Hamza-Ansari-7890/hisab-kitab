@@ -25,19 +25,21 @@
   <div class="dashboard-header">
     <div><span class="eyebrow">OVERVIEW</span><h1>Your shared expenses</h1><p>Keep track of group balances and split expenses.</p></div>
     <div class="group-action-buttons">
+      <a class="btn btn-outline-group" href="{{ url_for('expenses.index') }}"><i class="bi bi-wallet2 me-2"></i>Personal Expenses</a>
       <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newGroupModal"><i class="bi bi-plus-lg me-2"></i>New Group</button>
       <button class="btn btn-outline-group" type="button" data-bs-toggle="modal" data-bs-target="#joinGroupModal"><i class="bi bi-key me-2"></i>Join Group</button>
     </div>
   </div>
-  <section class="home-balance-grid" aria-label="Your group balances">
+  <section class="home-balance-grid" aria-label="Your balances">
     <article class="home-balance-card home-balance-pay">
       <span class="home-balance-icon"><i class="bi bi-arrow-up-right"></i></span>
       <div><span class="eyebrow">MUJHE PAY KARNA HAI</span><p class="home-balance-value">{{ group_totals.total_pay|inr }}</p><small>Total across all your groups</small></div>
     </article>
-    <article class="home-balance-card home-balance-receive">
+    <button class="home-balance-card home-balance-receive home-balance-action" type="button" data-bs-toggle="modal" data-bs-target="#vasooliBreakdownModal" aria-haspopup="dialog">
       <span class="home-balance-icon"><i class="bi bi-arrow-down-left"></i></span>
-      <div><span class="eyebrow">KITNA MUJHE LENA HAI</span><p class="home-balance-value">{{ group_totals.total_receive|inr }}</p><small>Paisa vasooli · Across all groups</small></div>
-    </article>
+      <div><span class="eyebrow">KITNA MUJHE LENA HAI</span><p class="home-balance-value">{{ vasooli_breakdown.combined_vasooli_total|inr }}</p><small>Paisa vasooli · Groups + Udhari</small></div>
+      <span class="vasooli-card-hint">View breakdown <i class="bi bi-arrow-up-right"></i></span>
+    </button>
   </section>
   <section class="groups-section" id="your-groups">
     <div class="section-heading">
@@ -54,6 +56,40 @@
     {% endif %}
   </section>
 </section>
+
+<div class="modal fade group-modal vasooli-modal" id="vasooliBreakdownModal" tabindex="-1" aria-labelledby="vasooliBreakdownTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div><span class="eyebrow">PAISA VASOOLI</span><h2 class="modal-title" id="vasooliBreakdownTitle">Kitna mujhe lena hai</h2></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <section class="vasooli-breakdown-section">
+          <div class="vasooli-breakdown-heading"><h3>From Groups</h3><strong>{{ vasooli_breakdown.group_vasooli_total|inr }}</strong></div>
+          {% if vasooli_breakdown.group_items %}
+            <ul class="vasooli-breakdown-list">
+              {% for item in vasooli_breakdown.group_items %}
+                <li><span><strong>{{ item.group_name }}</strong><small>{{ item.borrower_name }} owes</small></span><b>{{ item.amount|inr }}</b></li>
+              {% endfor %}
+            </ul>
+          {% else %}<p class="vasooli-empty-copy">No group receivables right now.</p>{% endif %}
+        </section>
+        <section class="vasooli-breakdown-section">
+          <div class="vasooli-breakdown-heading"><h3>From Udhari</h3><strong>{{ vasooli_breakdown.udhari_vasooli_total|inr }}</strong></div>
+          {% if vasooli_breakdown.udhari_items %}
+            <ul class="vasooli-breakdown-list">
+              {% for item in vasooli_breakdown.udhari_items %}
+                <li><span><strong>{{ item.borrower_name }}</strong><small>{{ item.description or "Personal udhari" }} · {{ item.given_on.strftime("%b %d, %Y") }}</small></span><b>{{ item.amount|inr }}</b></li>
+              {% endfor %}
+            </ul>
+          {% else %}<p class="vasooli-empty-copy">No open udhari to collect.</p>{% endif %}
+        </section>
+      </div>
+      <div class="modal-footer"><a class="btn btn-primary" href="{{ url_for('udhari.index') }}">Open Udhari tracker <i class="bi bi-arrow-right ms-1"></i></a></div>
+    </div>
+  </div>
+</div>
 
 <div class="modal fade group-modal" id="newGroupModal" tabindex="-1" aria-labelledby="newGroupModalLabel" aria-hidden="true"{% if created_group %} data-auto-show="true"{% endif %}>
   <div class="modal-dialog modal-dialog-centered">

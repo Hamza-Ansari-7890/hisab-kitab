@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block title %}Personal Expenses{% endblock %}
+{% block content %}
+<section class="expense-page container">
+  <a class="expense-back-link" href="{{ url_for('home') }}"><i class="bi bi-arrow-left me-2"></i>Overview</a>
+  <header class="expense-page-header">
+    <div>
+      <span class="eyebrow">YOUR PERSONAL LEDGER</span>
+      <h1>Personal expenses</h1>
+      <p>Keep your everyday spending on pace with your monthly budget.</p>
+    </div>
+    <form class="expense-month-filter" method="get" action="{{ url_for('expenses.index') }}">
+      <label class="form-label" for="expenseMonth">View month</label>
+      <div class="input-group">
+        <input class="form-control" id="expenseMonth" name="month" type="month" value="{{ month_year }}" required>
+        <button class="btn btn-primary" type="submit" aria-label="View selected month"><i class="bi bi-arrow-right"></i></button>
+      </div>
+    </form>
+  </header>
+
+  {% if summary.is_exceeded %}
+    <div class="budget-pace-alert budget-pace-danger" role="alert">
+      <i class="bi bi-exclamation-triangle-fill"></i>
+      <span>Your monthly budget is exceeded by <strong>{{ summary.overage|inr }}</strong>. Expenses remain blocked until you reduce spending or explicitly update the budget.</span>
+    </div>
+  {% elif summary.is_daily_limit_exceeded %}
+    <div class="budget-pace-alert" role="status">
+      <i class="bi bi-speedometer2"></i>
+      <span>Today's spending is above its safe daily limit of <strong>{{ summary.daily_allowance|inr }}</strong>. The monthly budget remains unchanged.</span>
+    </div>
+  {% endif %}
+
+  <section class="expense-summary-grid" aria-label="Monthly personal budget summary">
+    <article class="expense-summary-card expense-budget-card">
+      <div class="expense-card-heading"><span class="expense-summary-icon"><i class="bi bi-wallet2"></i></span><span class="eyebrow">MONTHLY BUDGET</span></div>
+      {% if summary.budget_amount is not none %}
+        <strong class="expense-summary-value">{{ summary.budget_amount|inr }}</strong>
+        <small>For {{ month_year }}</small>
+      {% else %}
+        <strong class="expense-summary-value expense-not-set">Not set</strong>
+        <small>Choose a monthly spending limit</small>
+      {% endif %}
+      <button class="btn btn-primary-soft btn-sm expense-budget-button" type="button" data-bs-toggle="modal" data-bs-target="#budgetModal">
+        <i class="bi bi-pencil me-1"></i>{{ "Edit budget" if summary.budget_amount is not none else "Set budget" }}
+      </button>
+    </article>
+    <article class="expense-summary-card">
+      <div class="expense-card-heading"><span class="expense-summary-icon"><i class="bi bi-receipt"></i></span><span class="eyebrow">TOTAL SPENT</span></div>
+      <strong class="expense-summary-value">{{ summary.total_spent|inr }}</strong>
+      <small>{{ summary.total_expenses }} personal expense{% if summary.total_expenses != 1 %}s{% endif %}</small>
+    </article>
+    <article class="expense-summary-card{% if summary.is_exceeded %} expense-summary-danger{% endif %}">
+      <div class="expense-card-heading"><span class="expense-summary-icon"><i class="bi bi-piggy-bank"></i></span><span class="eyebrow">REMAINING BUDGET</span></div>
+      {% if summary.remaining_budget is none %}
+        <strong class="expense-summary-value expense-not-set">Set a budget</strong>
+        <small>Track how much is left this month</small>
+      {% elif summary.is_exceeded %}
+        <strong class="expense-summary-value">{{ summary.overage|inr }}</strong>
+        <small>Over budget</small>
+      {% else %}
+        <strong class="expense-summary-value">{{ summary.remaining_budget|inr }}</strong>
+        <small>Available for the rest of the month</small>
+      {% endif %}
+    </article>
+    <article class="expense-summary-card">
+      <div class="expense-card-heading"><span class="expense-summary-icon"><i class="bi bi-calendar2-check"></i></span><span class="eyebrow">DAILY SPEND & SAFE LIMIT</span></div>
+      <strong class="expense-summary-value">{{ summary.today_spent|inr }} <span class="expense-value-divider">/</span> {{ summary.daily_allowance|inr if summary.daily_allowance is not none else "—" }}</strong>
+      <small>Spent today / safe daily limit{% if summary.remaining_days %} · {{ summary.remaining_days }} days remaining{% endif %}</small>
+    </article>
+  </section>
+
+  <div class="expense-workspace-grid">
+    <section class="expense-panel expense-entry-panel" aria-labelledby="addExpenseHeading">
+      <div class="expense-panel-heading">
+        <div><span class="eyebrow">DAILY ROUTINE</span><h2 id="addExpenseHeading">Add an expense</h2></div>
+        <span class="expense-panel-mark"><i class="bi bi-plus-lg"></i></span>
+      </div>
+      <form method="post" action="{{ url_for('expenses.add') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="month_year" value="{{ month_year }}">
+        <div class="mb-3">
+          <label class="form-label" for="expenseAmount">Amount <span class="currency-hint">INR · ₹</span></label>
+          <div class="input-group expense-amount-group"><span class="input-group-text">₹</span><input class="form-control" id="expenseAmount" name="amount" type="number" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" required></div>
+        </div>
+        <div class="row g-3">
+          <div class="col-12 col-sm-6">
+            <label class="form-label" for="expenseCategory">Category</label>
+            <select class="form-select" id="expenseCategory" name="category" required>
+              <option value="" selected disabled>Choose a category</option>
+              {% for category in expense_categories %}<option value="{{ category }}">{{ category }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-sm-6">
+            <label class="form-label" for="expenseDate">Spent on</label>
+            <input class="form-control" id="expenseDate" name="spent_on" type="date" value="{{ default_spent_on }}" required>
+          </div>
+        </div>
+        <div class="mt-3 mb-3">
+          <label class="form-label" for="expenseNote">Routine note <span class="optional-label">OPTIONAL</span></label>
+          <input class="form-control" id="expenseNote" name="note" type="text" maxlength="220" placeholder="What or where did you spend on?">
+        </div>
+        <button class="btn btn-primary w-100" type="submit" data-loading-text="Adding expense...">Add expense <i class="bi bi-arrow-right ms-1"></i></button>
+      </form>
+    </section>
+
+    <section class="expense-panel expense-category-panel" aria-labelledby="whereSpentHeading">
+      <div class="expense-panel-heading">
+        <div><span class="eyebrow">CATEGORY & ROUTINE BREAKDOWN</span><h2 id="whereSpentHeading">Where I have spent</h2></div>
+        <span class="expense-panel-mark"><i class="bi bi-pie-chart"></i></span>
+      </div>
+      {% if summary.categories %}
+        <div class="expense-category-list">
+          {% for category in summary.categories %}
+            <article class="expense-category-card">
+              <div class="expense-category-heading"><h3>{{ category.category }}</h3><strong>{{ category.total_amount|inr }}</strong></div>
+              <div class="progress expense-category-progress" role="progressbar" aria-label="{{ category.category }} share" aria-valuenow="{{ category.percentage }}" aria-valuemin="0" aria-valuemax="100">
+                <div class="progress-bar" style="width: {{ category.percentage }}%"></div>
+              </div>
+              <small class="expense-category-share">{{ category.percentage }}% of monthly spending</small>
+              {% set notes = namespace(found=false) %}
+              <ul class="expense-routine-notes">
+                {% for expense in expenses if expense.category == category.category and expense.note %}
+                  {% set notes.found = true %}
+                  <li><time>{{ expense.spent_on.strftime("%b %d") }}</time><span>{{ expense.note }}</span></li>
+                {% endfor %}
+              </ul>
+              {% if not notes.found %}<small class="expense-no-note">No routine notes recorded.</small>{% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="expense-empty-state"><i class="bi bi-journal-check"></i><strong>No spending to break down yet</strong><span>Add an expense to see your categories and routines.</span></div>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="expense-panel expense-log-panel" aria-labelledby="expenseLogHeading">
+    <div class="expense-panel-heading">
+      <div><span class="eyebrow">YOUR EVERYDAY LEDGER</span><h2 id="expenseLogHeading">Expense log <span class="expense-log-count">{{ expenses|length }}</span></h2></div>
+      <span class="expense-panel-mark"><i class="bi bi-list-ul"></i></span>
+    </div>
+    {% if expenses %}
+      <div class="expense-log-list">
+        {% for expense in expenses %}
+          <article class="expense-log-item">
+            <span class="expense-log-icon"><i class="bi bi-receipt-cutoff"></i></span>
+            <div class="expense-log-copy">
+              <div class="expense-log-title"><strong>{{ expense.note or "Personal expense" }}</strong><span class="expense-category-badge">{{ expense.category }}</span></div>
+              <small><time>{{ expense.spent_on.strftime("%b %d, %Y") }}</time></small>
+            </div>
+            <strong class="expense-log-amount">{{ expense.amount|inr }}</strong>
+            <form method="post" action="{{ url_for('expenses.remove', expense_id=expense.id) }}" data-confirm-delete data-confirm-message="Delete this personal expense? Its monthly and daily totals will be recalculated.">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="month_year" value="{{ month_year }}">
+              <button class="expense-delete-button" type="submit" aria-label="Delete {{ expense.category }} expense" data-loading-text="Deleting..."><i class="bi bi-trash3"></i></button>
+            </form>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="expense-empty-state"><i class="bi bi-journal-plus"></i><strong>Your {{ month_year }} log is clear</strong><span>Add your first personal expense to start tracking.</span></div>
+    {% endif %}
+  </section>
+</section>
+
+<div class="modal fade group-modal" id="budgetModal" tabindex="-1" aria-labelledby="budgetModalTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div><span class="eyebrow">MONTHLY SPENDING LIMIT</span><h2 class="modal-title" id="budgetModalTitle">{{ "Edit" if summary.budget_amount is not none else "Set" }} your budget</h2></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form method="post" action="{{ url_for('expenses.save_budget') }}">
+        <div class="modal-body">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="month_year" value="{{ month_year }}">
+          <label class="form-label" for="monthlyBudgetAmount">Budget for {{ month_year }}</label>
+          <div class="input-group expense-amount-group"><span class="input-group-text">₹</span><input class="form-control" id="monthlyBudgetAmount" name="budget_amount" type="number" min="0" max="99999999.99" step="0.01" value="{{ '%.2f'|format(summary.budget_amount) if summary.budget_amount is not none else '' }}" placeholder="0.00" required></div>
+          <p class="modal-help"><i class="bi bi-shield-check me-1"></i> The budget never increases automatically. A new expense that exceeds the monthly or today's safe limit will be blocked.</p>
+        </div>
+        <div class="modal-footer"><button class="btn btn-quiet" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit" data-loading-text="Saving budget...">Save budget <i class="bi bi-check2 ms-1"></i></button></div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

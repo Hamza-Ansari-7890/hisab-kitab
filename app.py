@@ -20,9 +20,18 @@ from db import (
     initialize_database,
 )
 from routes.auth import auth_bp
+from routes.expenses import expenses_bp
 from routes.groups import groups_bp
+from routes.notifications import notifications_bp
+from routes.udhari import udhari_bp
 from services.currency import format_inr
 from services.cache import get_cache, get_cache_version, set_cache
+from services.meme_notifications import (
+    ensure_monthly_vasooli_digest,
+    get_notification_summary,
+)
+from services.personal_budget import month_for_date, today_in_india
+from services.udhari import get_udhari_dashboard
 
 login_manager = LoginManager()
 login_manager.login_view = "auth.login"
@@ -47,6 +56,13 @@ def create_app(config_class=Config):
     app.jinja_env.filters["inr"] = format_inr
     login_manager.init_app(app)
 
+    @app.context_processor
+    def inject_notification_badge():
+        if not current_user.is_authenticated:
+            return {"notification_unread_count": 0}
+        summary = get_notification_summary(current_user.id)
+        return {"notification_unread_count": summary["unread_count"]}
+
     @app.after_request
     def add_security_headers(response):
         if request.path == "/static/manifest.json" and response.status_code == 200:
@@ -60,6 +76,8 @@ def create_app(config_class=Config):
     @login_required
     def home():
         cache_key = "homepage_summary:{}".format(current_user.id)
+        vasooli_cache_key = "vasooli_breakdown:{}".format(current_user.id)
+        vasooli_cache_version = get_cache_version(vasooli_cache_key)
         group_overview = get_cache(cache_key)
         if group_overview is None:
             cache_version = get_cache_version(cache_key)
@@ -70,6 +88,16 @@ def create_app(config_class=Config):
                 ttl=app.config["CACHE_TTL_SECONDS"],
                 expected_version=cache_version,
             )
+        udhari_dashboard = get_udhari_dashboard(
+            current_user.id,
+            group_overview=group_overview,
+            expected_breakdown_version=vasooli_cache_version,
+        )
+        ensure_monthly_vasooli_digest(
+            current_user.id,
+            month_for_date(today_in_india()),
+            udhari_dashboard["breakdown"]["combined_vasooli_total"],
+        )
         created_group = session.pop("created_group", None)
         submission_token = None
         if created_group is None:
@@ -83,6 +111,7 @@ def create_app(config_class=Config):
             "home.html",
             groups=group_overview["groups"],
             group_totals=group_overview,
+            vasooli_breakdown=udhari_dashboard["breakdown"],
             created_group=created_group,
             group_submission_token=submission_token,
         )
@@ -107,6 +136,9 @@ def create_app(config_class=Config):
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(groups_bp)
+    app.register_blueprint(expenses_bp)
+    app.register_blueprint(udhari_bp)
+    app.register_blueprint(notifications_bp)
 
     @app.cli.command("init-db")
     def init_db_command():

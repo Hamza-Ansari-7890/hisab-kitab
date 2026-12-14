@@ -183,9 +183,24 @@ class DatabasePerformanceAndIdempotencyTests(unittest.TestCase):
             }
         ]
         ledger = [
-            {"group_id": 7, "user_id": 1, "amount": Decimal("90.00")},
-            {"group_id": 7, "user_id": 1, "amount": Decimal("-30.00")},
-            {"group_id": 7, "user_id": 2, "amount": Decimal("-60.00")},
+            {
+                "group_id": 7,
+                "user_id": 1,
+                "amount": Decimal("90.00"),
+                "full_name": "Asha",
+            },
+            {
+                "group_id": 7,
+                "user_id": 1,
+                "amount": Decimal("-30.00"),
+                "full_name": "Asha",
+            },
+            {
+                "group_id": 7,
+                "user_id": 2,
+                "amount": Decimal("-60.00"),
+                "full_name": "Bilal",
+            },
         ]
         connection = FixtureConnection([groups, ledger])
         with patch.object(db, "get_connection", return_value=connection):
@@ -195,6 +210,18 @@ class DatabasePerformanceAndIdempotencyTests(unittest.TestCase):
         self.assertEqual(overview["groups"][0]["user_net_balance"], Decimal("60.00"))
         self.assertTrue(overview["groups"][0]["is_unsettled"])
         self.assertEqual(overview["total_receive"], Decimal("60.00"))
+        self.assertEqual(
+            overview["group_vasooli_items"],
+            [
+                {
+                    "group_id": 7,
+                    "group_name": "Weekend",
+                    "borrower_id": 2,
+                    "borrower_name": "Bilal",
+                    "amount": Decimal("60.00"),
+                }
+            ],
+        )
 
     def test_group_page_uses_three_queries_and_batches_feed_data(self):
         group_rows = [

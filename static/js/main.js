@@ -1,4 +1,25 @@
 document.addEventListener("DOMContentLoaded", function () {
+  document.querySelectorAll("[data-payment-mode]").forEach(function (modeSelect) {
+    var form = modeSelect.closest("form");
+    var appSelect = form && form.querySelector("[data-upi-app-select]");
+    var upiFields = form && form.querySelector("[data-upi-fields]");
+    var customFields = form && form.querySelector("[data-custom-upi-fields]");
+    if (!appSelect || !upiFields) return;
+
+    function updatePaymentFields() {
+      var isUpi = modeSelect.value === "UPI";
+      upiFields.hidden = !isUpi;
+      appSelect.required = isUpi;
+      if (customFields) {
+        customFields.hidden = !isUpi || appSelect.value !== "Other UPI";
+      }
+    }
+
+    modeSelect.addEventListener("change", updatePaymentFields);
+    appSelect.addEventListener("change", updatePaymentFields);
+    updatePaymentFields();
+  });
+
   function copyToClipboard(text) {
     if (navigator.clipboard && window.isSecureContext) {
       return navigator.clipboard.writeText(text);
@@ -89,7 +110,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
   document.querySelectorAll("[data-confirm-delete]").forEach(function (form) {
     form.addEventListener("submit", function (event) {
-      if (!window.confirm("Delete this split? Its shares and balances will be recalculated.")) {
+      var confirmation = form.dataset.confirmMessage ||
+        "Delete this split? Its shares and balances will be recalculated.";
+      if (!window.confirm(confirmation)) {
         event.preventDefault();
       }
     });

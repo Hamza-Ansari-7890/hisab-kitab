@@ -301,7 +301,8 @@ def get_user_group_overview(user_id):
         groups = cursor.fetchall()
 
         cursor.execute(
-            """SELECT ledger.group_id, ledger.user_id, ledger.amount
+            """SELECT ledger.group_id, ledger.user_id, ledger.amount,
+                      member.full_name
                FROM (
                    SELECT group_id, created_by AS user_id, total_amount AS amount
                    FROM group_splits
@@ -317,11 +318,13 @@ def get_user_group_overview(user_id):
                    FROM settlements
                ) AS ledger
                JOIN group_members AS mine
-                 ON mine.group_id = ledger.group_id AND mine.user_id = %s""",
+                 ON mine.group_id = ledger.group_id AND mine.user_id = %s
+               JOIN users AS member ON member.id = ledger.user_id""",
             (user_id,),
         )
 
         balances_by_group = {}
+        names_by_group = {}
         total_pay = Decimal("0.00")
         total_receive = Decimal("0.00")
         for row in cursor.fetchall():
@@ -331,6 +334,10 @@ def get_user_group_overview(user_id):
             member_balances[member_id] = member_balances.get(
                 member_id, Decimal("0.00")
             ) + Decimal(row["amount"])
+            names_by_group.setdefault(group_id, {})[member_id] = row["full_name"]
+
+        group_vasooli_items = []
+        from services.settlement_math import simplify_balances
 
         for group in groups:
             group_id = group["id"]
@@ -346,6 +353,19 @@ def get_user_group_overview(user_id):
             group["is_new_group"] = (
                 group["member_count"] == 1 or group["split_count"] == 0
             )
+            group["to_receive"] = []
+            for transfer in simplify_balances(member_balances):
+                if transfer["payee_id"] != user_id:
+                    continue
+                item = {
+                    "group_id": group_id,
+                    "group_name": group["name"],
+                    "borrower_id": transfer["payer_id"],
+                    "borrower_name": names_by_group[group_id][transfer["payer_id"]],
+                    "amount": transfer["amount"],
+                }
+                group["to_receive"].append(item)
+                group_vasooli_items.append(item)
             if group["user_net_balance"] < 0:
                 total_pay += abs(group["user_net_balance"])
             elif group["user_net_balance"] > 0:
@@ -355,6 +375,7 @@ def get_user_group_overview(user_id):
             "groups": groups,
             "total_pay": total_pay,
             "total_receive": total_receive,
+            "group_vasooli_items": group_vasooli_items,
         }
     finally:
         cursor.close()
@@ -779,7 +800,7 @@ def delete_group_split(group_id, split_id, creator_id):
             raise PermissionError("The group is unavailable.")
 
         cursor.execute(
-            """SELECT created_by FROM group_splits
+            """SELECT created_by, title, total_amount FROM group_splits
                WHERE id = %s AND group_id = %s FOR UPDATE""",
             (split_id, group_id),
         )
@@ -801,6 +822,7 @@ def delete_group_split(group_id, split_id, creator_id):
             (split_id, group_id),
         )
         connection.commit()
+        return {"title": split[1], "total_amount": split[2]}
     except Exception:
         connection.rollback()
         raise
@@ -950,6 +972,576 @@ def leave_group_if_settled(group_id, user_id):
         )
         connection.commit()
         return net_balance
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def get_personal_expense_data(user_id, month_year):
+    connection = get_connection()
+    try:
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT budget_amount FROM monthly_budgets
+               WHERE user_id = %s AND month_year = %s""",
+            (user_id, month_year),
+        )
+        budget = cursor.fetchone()
+        cursor.execute(
+            """SELECT id, amount, category, note, spent_on, month_year, created_at
+               FROM personal_expenses
+               WHERE user_id = %s AND month_year = %s
+               ORDER BY spent_on DESC, created_at DESC, id DESC""",
+            (user_id, month_year),
+        )
+        return {
+            "budget_amount": budget["budget_amount"] if budget else None,
+            "expenses": cursor.fetchall(),
+        }
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def set_monthly_budget(user_id, month_year, budget_amount):
+    if budget_amount < 0 or budget_amount > Decimal("99999999.99"):
+        raise ValueError("Budget must be between 0.00 and 99,999,999.99.")
+
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        if cursor.fetchone() is None:
+            raise LookupError("The user is unavailable.")
+
+        cursor.execute(
+            """SELECT id FROM monthly_budgets
+               WHERE user_id = %s AND month_year = %s FOR UPDATE""",
+            (user_id, month_year),
+        )
+        existing_budget = cursor.fetchone()
+        if existing_budget:
+            cursor.execute(
+                """UPDATE monthly_budgets SET budget_amount = %s
+                   WHERE id = %s AND user_id = %s""",
+                (budget_amount, existing_budget[0], user_id),
+            )
+        else:
+            cursor.execute(
+                """INSERT INTO monthly_budgets (user_id, month_year, budget_amount)
+                   VALUES (%s, %s, %s)""",
+                (user_id, month_year, budget_amount),
+            )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def create_personal_expense(user_id, amount, category, note, spent_on):
+    from services.personal_budget import check_expense_guard, today_in_india
+
+    if amount <= 0 or amount > Decimal("99999999.99"):
+        raise ValueError("Expense amount must be positive and within the supported limit.")
+    if amount.quantize(Decimal("0.01")) != amount:
+        raise ValueError("Expense amount can have at most two decimal places.")
+
+    today = today_in_india()
+    month_year = spent_on.strftime("%Y-%m")
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        if cursor.fetchone() is None:
+            raise LookupError("The user is unavailable.")
+
+        cursor.execute(
+            """SELECT budget_amount FROM monthly_budgets
+               WHERE user_id = %s AND month_year = %s FOR UPDATE""",
+            (user_id, month_year),
+        )
+        budget_row = cursor.fetchone()
+        budget_amount = budget_row[0] if budget_row else None
+        cursor.execute(
+            """SELECT COALESCE(SUM(amount), 0.00),
+                      COALESCE(SUM(CASE WHEN spent_on = %s THEN amount ELSE 0.00 END), 0.00)
+               FROM personal_expenses
+               WHERE user_id = %s AND month_year = %s""",
+            (today, user_id, month_year),
+        )
+        total_spent, today_spent = cursor.fetchone()
+        guard_error = check_expense_guard(
+            budget_amount,
+            total_spent,
+            today_spent,
+            amount,
+            spent_on,
+            month_year,
+            today,
+        )
+        if guard_error is not None:
+            raise guard_error
+
+        cursor.execute(
+            """INSERT INTO personal_expenses
+               (user_id, amount, category, note, spent_on, month_year)
+               VALUES (%s, %s, %s, %s, %s, %s)""",
+            (user_id, amount, category, note, spent_on, month_year),
+        )
+        connection.commit()
+        return cursor.lastrowid
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def delete_personal_expense(user_id, expense_id):
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        if cursor.fetchone() is None:
+            raise LookupError("The user is unavailable.")
+        cursor.execute(
+            """SELECT month_year FROM personal_expenses
+               WHERE id = %s AND user_id = %s FOR UPDATE""",
+            (expense_id, user_id),
+        )
+        expense = cursor.fetchone()
+        if expense is None:
+            connection.rollback()
+            return None
+        month_year = expense[0]
+        cursor.execute(
+            "DELETE FROM personal_expenses WHERE id = %s AND user_id = %s",
+            (expense_id, user_id),
+        )
+        connection.commit()
+        return month_year
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def get_udhari_data(lender_id):
+    connection = get_connection()
+    try:
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT id, lender_id, borrower_name, borrower_phone, amount,
+                      payment_mode, upi_app, description, given_on, status,
+                      closed_at, created_at
+               FROM udhari_entries
+               WHERE lender_id = %s
+               ORDER BY given_on DESC, created_at DESC, id DESC""",
+            (lender_id,),
+        )
+        entries = cursor.fetchall()
+        cursor.execute(
+            """SELECT id, udhari_id, paid_amount, payment_mode, upi_app,
+                      note, settled_on, created_at
+               FROM udhari_settlements
+               WHERE lender_id = %s
+               ORDER BY settled_on DESC, created_at DESC, id DESC""",
+            (lender_id,),
+        )
+        settlements = cursor.fetchall()
+        settlements_by_entry = {}
+        for settlement in settlements:
+            settlements_by_entry.setdefault(settlement["udhari_id"], []).append(
+                settlement
+            )
+        for entry in entries:
+            entry["settlements"] = settlements_by_entry.get(entry["id"], [])
+        return entries
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def create_udhari_entry(
+    lender_id,
+    borrower_name,
+    borrower_phone,
+    amount,
+    payment_mode,
+    upi_app,
+    description,
+    given_on,
+):
+    if amount <= 0 or amount > Decimal("99999999.99"):
+        raise ValueError("Amount must be positive and within the supported limit.")
+    if amount.quantize(Decimal("0.01")) != amount:
+        raise ValueError("Amount can have at most two decimal places.")
+
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """INSERT INTO udhari_entries
+               (lender_id, borrower_name, borrower_phone, amount, payment_mode,
+                upi_app, description, given_on)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            (
+                lender_id,
+                borrower_name,
+                borrower_phone,
+                amount,
+                payment_mode,
+                upi_app,
+                description,
+                given_on,
+            ),
+        )
+        connection.commit()
+        return cursor.lastrowid
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+class UdhariPaymentError(ValueError):
+    def __init__(self, remaining_amount):
+        self.remaining_amount = Decimal(remaining_amount).quantize(
+            Decimal("0.01")
+        )
+        super().__init__("The repayment exceeds the remaining udhari balance.")
+
+
+def record_udhari_settlement(
+    lender_id,
+    udhari_id,
+    paid_amount,
+    payment_mode,
+    upi_app,
+    note,
+    settled_on,
+):
+    if paid_amount <= 0 or paid_amount > Decimal("99999999.99"):
+        raise ValueError("Repayment must be positive and within the supported limit.")
+    if paid_amount.quantize(Decimal("0.01")) != paid_amount:
+        raise ValueError("Repayment can have at most two decimal places.")
+
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """SELECT id, amount, status, borrower_name FROM udhari_entries
+               WHERE id = %s AND lender_id = %s FOR UPDATE""",
+            (udhari_id, lender_id),
+        )
+        entry = cursor.fetchone()
+        if entry is None:
+            raise LookupError("That udhari request is unavailable.")
+        if entry[2] != "OPEN":
+            raise ValueError("This udhari request is already closed.")
+
+        cursor.execute(
+            """SELECT COALESCE(SUM(paid_amount), 0.00)
+               FROM udhari_settlements
+               WHERE udhari_id = %s AND lender_id = %s""",
+            (udhari_id, lender_id),
+        )
+        total_repaid = Decimal(cursor.fetchone()[0])
+        remaining_amount = max(
+            Decimal("0.00"), Decimal(entry[1]) - total_repaid
+        )
+        if paid_amount > remaining_amount:
+            raise UdhariPaymentError(remaining_amount)
+
+        cursor.execute(
+            """INSERT INTO udhari_settlements
+               (udhari_id, lender_id, paid_amount, payment_mode, upi_app,
+                note, settled_on)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            (
+                udhari_id,
+                lender_id,
+                paid_amount,
+                payment_mode,
+                upi_app,
+                note,
+                settled_on,
+            ),
+        )
+        new_remaining = remaining_amount - paid_amount
+        closed = new_remaining == 0
+        if closed:
+            cursor.execute(
+                """UPDATE udhari_entries
+                   SET status = 'CLOSED', closed_at = CURRENT_TIMESTAMP
+                   WHERE id = %s AND lender_id = %s""",
+                (udhari_id, lender_id),
+            )
+        connection.commit()
+        return {
+            "remaining_amount": new_remaining,
+            "closed": closed,
+            "borrower_name": entry[3],
+        }
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def close_udhari_entry(lender_id, udhari_id):
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """SELECT amount, status FROM udhari_entries
+               WHERE id = %s AND lender_id = %s FOR UPDATE""",
+            (udhari_id, lender_id),
+        )
+        entry = cursor.fetchone()
+        if entry is None:
+            raise LookupError("That udhari request is unavailable.")
+        if entry[1] == "CLOSED":
+            connection.commit()
+            return False
+
+        cursor.execute(
+            """SELECT COALESCE(SUM(paid_amount), 0.00)
+               FROM udhari_settlements
+               WHERE udhari_id = %s AND lender_id = %s""",
+            (udhari_id, lender_id),
+        )
+        total_repaid = Decimal(cursor.fetchone()[0])
+        remaining_amount = max(Decimal("0.00"), Decimal(entry[0]) - total_repaid)
+        if remaining_amount > 0:
+            raise UdhariPaymentError(remaining_amount)
+
+        cursor.execute(
+            """UPDATE udhari_entries
+               SET status = 'CLOSED', closed_at = COALESCE(closed_at, CURRENT_TIMESTAMP)
+               WHERE id = %s AND lender_id = %s""",
+            (udhari_id, lender_id),
+        )
+        connection.commit()
+        return True
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def get_notification_tones(user_ids):
+    user_ids = list(dict.fromkeys(user_ids))
+    if not user_ids:
+        return {}
+
+    placeholders = ", ".join(["%s"] * len(user_ids))
+    connection = get_connection()
+    try:
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT user_id, tone FROM notification_preferences
+               WHERE user_id IN ({})""".format(placeholders),
+            tuple(user_ids),
+        )
+        return {row["user_id"]: row["tone"] for row in cursor.fetchall()}
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def get_notification_center_data(user_id, filter_name):
+    filters = {
+        "all": "",
+        "unread": " AND is_read = 0",
+        "monthly": " AND event_type = 'MONTHLY_VASOOLI'",
+    }
+    if filter_name not in filters:
+        raise ValueError("Choose a valid notification filter.")
+
+    connection = get_connection()
+    try:
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT
+                   (SELECT COUNT(*) FROM notifications
+                    WHERE user_id = %s AND is_read = 0) AS unread_count,
+                   COALESCE(
+                       (SELECT tone FROM notification_preferences
+                        WHERE user_id = %s),
+                       'CHEEKY'
+                   ) AS tone""",
+            (user_id, user_id),
+        )
+        summary = cursor.fetchone()
+        cursor.execute(
+            """SELECT id, event_type, meme_tag, tone, title, message,
+                      is_read, period_key, created_at
+               FROM notifications
+               WHERE user_id = %s{}
+               ORDER BY created_at DESC, id DESC
+               LIMIT 100""".format(filters[filter_name]),
+            (user_id,),
+        )
+        return {"summary": summary, "notifications": cursor.fetchall()}
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def get_notification_summary_data(user_id):
+    connection = get_connection()
+    try:
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT
+                   (SELECT COUNT(*) FROM notifications
+                    WHERE user_id = %s AND is_read = 0) AS unread_count,
+                   COALESCE(
+                       (SELECT tone FROM notification_preferences
+                        WHERE user_id = %s),
+                       'CHEEKY'
+                   ) AS tone""",
+            (user_id, user_id),
+        )
+        return cursor.fetchone()
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def set_notification_tone(user_id, tone):
+    if tone not in ("CLEAN", "CHEEKY"):
+        raise ValueError("Choose Clean or Cheeky notification tone.")
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """INSERT INTO notification_preferences (user_id, tone)
+               VALUES (%s, %s)
+               ON DUPLICATE KEY UPDATE tone = VALUES(tone)""",
+            (user_id, tone),
+        )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def create_notification_batch(notification_rows):
+    if not notification_rows:
+        return 0
+
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.executemany(
+            """INSERT INTO notifications
+               (user_id, event_type, meme_tag, tone, title, message, period_key)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            [
+                (
+                    row["user_id"],
+                    row["event_type"],
+                    row["meme_tag"],
+                    row["tone"],
+                    row["title"],
+                    row["message"],
+                    row.get("period_key"),
+                )
+                for row in notification_rows
+            ],
+        )
+        inserted_count = cursor.rowcount
+        connection.commit()
+        return inserted_count
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def create_monthly_vasooli_notification(notification):
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """INSERT INTO notifications
+               (user_id, event_type, meme_tag, tone, title, message, period_key)
+               VALUES (%s, 'MONTHLY_VASOOLI', %s, %s, %s, %s, %s)
+               ON DUPLICATE KEY UPDATE id = id""",
+            (
+                notification["user_id"],
+                notification["meme_tag"],
+                notification["tone"],
+                notification["title"],
+                notification["message"],
+                notification["period_key"],
+            ),
+        )
+        inserted = cursor.rowcount > 0
+        connection.commit()
+        return inserted
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def mark_notification_read(user_id, notification_id):
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """UPDATE notifications SET is_read = 1
+               WHERE id = %s AND user_id = %s AND is_read = 0""",
+            (notification_id, user_id),
+        )
+        updated = cursor.rowcount > 0
+        connection.commit()
+        return updated
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def mark_all_notifications_read(user_id):
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """UPDATE notifications SET is_read = 1
+               WHERE user_id = %s AND is_read = 0""",
+            (user_id,),
+        )
+        updated_count = cursor.rowcount
+        connection.commit()
+        return updated_count
     except Exception:
         connection.rollback()
         raise

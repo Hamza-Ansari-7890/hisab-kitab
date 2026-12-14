@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+{% block title %}Udhari & Paisa Vasooli{% endblock %}
+{% block content %}
+<section class="udhari-page container">
+  <a class="expense-back-link" href="{{ url_for('home') }}"><i class="bi bi-arrow-left me-2"></i>Overview</a>
+  <header class="udhari-page-header">
+    <div>
+      <span class="eyebrow">PERSONAL CREDIT LEDGER</span>
+      <h1>Udhari &amp; Paisa Vasooli</h1>
+      <p>Keep every loan, repayment, and remaining rupee in one place.</p>
+    </div>
+    <a class="btn btn-primary" href="#addUdhari"><i class="bi bi-plus-lg me-1"></i>Add Udhari</a>
+  </header>
+
+  <section class="udhari-summary-grid" aria-label="Udhari totals">
+    <article class="udhari-summary-card">
+      <span class="eyebrow">TOTAL GIVEN</span>
+      <strong>{{ summary.total_given|inr }}</strong>
+      <small>Across {{ summary.open_count + summary.closed_count }} requests</small>
+    </article>
+    <article class="udhari-summary-card">
+      <span class="eyebrow">REPAID SO FAR</span>
+      <strong>{{ summary.total_repaid|inr }}</strong>
+      <small>Cash and UPI repayments</small>
+    </article>
+    <article class="udhari-summary-card udhari-summary-active">
+      <span class="eyebrow">OPEN UDHARI TO COLLECT</span>
+      <strong>{{ summary.udhari_vasooli_total|inr }}</strong>
+      <small>{{ summary.open_count }} open request{% if summary.open_count != 1 %}s{% endif %}</small>
+    </article>
+  </section>
+
+  <section class="vasooli-page-breakdown" id="vasooli-breakdown" aria-labelledby="vasooliPageHeading">
+    <div class="udhari-section-heading">
+      <div><span class="eyebrow">SEGREGATED COLLECTIONS</span><h2 id="vasooliPageHeading">Paisa Vasooli <span>{{ breakdown.combined_vasooli_total|inr }}</span></h2></div>
+    </div>
+    <div class="vasooli-page-grid">
+      <article class="vasooli-page-bucket">
+        <div class="vasooli-breakdown-heading"><h3>From Groups</h3><strong>{{ breakdown.group_vasooli_total|inr }}</strong></div>
+        {% if breakdown.group_items %}
+          <ul class="vasooli-breakdown-list">
+            {% for item in breakdown.group_items %}
+              <li><span><strong>{{ item.group_name }}</strong><small>{{ item.borrower_name }} owes</small></span><b>{{ item.amount|inr }}</b></li>
+            {% endfor %}
+          </ul>
+        {% else %}<p class="vasooli-empty-copy">No group receivables right now.</p>{% endif %}
+      </article>
+      <article class="vasooli-page-bucket">
+        <div class="vasooli-breakdown-heading"><h3>From Udhari</h3><strong>{{ breakdown.udhari_vasooli_total|inr }}</strong></div>
+        {% if breakdown.udhari_items %}
+          <ul class="vasooli-breakdown-list">
+            {% for item in breakdown.udhari_items %}
+              <li><span><strong>{{ item.borrower_name }}</strong><small>{{ item.description or "Personal udhari" }} · {{ item.given_on.strftime("%b %d, %Y") }}</small></span><b>{{ item.amount|inr }}</b></li>
+            {% endfor %}
+          </ul>
+        {% else %}<p class="vasooli-empty-copy">No open udhari to collect.</p>{% endif %}
+      </article>
+    </div>
+  </section>
+
+  <div class="udhari-workspace">
+    <section class="udhari-panel udhari-entry-panel" id="addUdhari" aria-labelledby="addUdhariHeading">
+      <div class="udhari-panel-heading">
+        <div><span class="eyebrow">NEW PERSONAL LEDGER ENTRY</span><h2 id="addUdhariHeading">Record money given</h2></div>
+        <span class="udhari-panel-mark"><i class="bi bi-cash-coin"></i></span>
+      </div>
+      <form method="post" action="{{ url_for('udhari.add') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-3">
+          <label class="form-label" for="borrowerName">Person name</label>
+          <input class="form-control" id="borrowerName" name="borrower_name" type="text" maxlength="120" autocomplete="name" required>
+        </div>
+        <div class="row g-3">
+          <div class="col-12 col-sm-6">
+            <label class="form-label" for="borrowerPhone">Phone <span class="optional-label">OPTIONAL</span></label>
+            <input class="form-control" id="borrowerPhone" name="borrower_phone" type="tel" maxlength="20" autocomplete="tel">
+          </div>
+          <div class="col-12 col-sm-6">
+            <label class="form-label" for="givenOn">Date given</label>
+            <input class="form-control" id="givenOn" name="given_on" type="date" value="{{ today.isoformat() }}" required>
+          </div>
+        </div>
+        <div class="mt-3 mb-3">
+          <label class="form-label" for="udhariAmount">Amount <span class="currency-hint">INR · ₹</span></label>
+          <div class="input-group expense-amount-group"><span class="input-group-text">₹</span><input class="form-control" id="udhariAmount" name="amount" type="number" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" required></div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="udhariPaymentMode">Payment mode</label>
+          <select class="form-select" id="udhariPaymentMode" name="payment_mode" data-payment-mode required>
+            <option value="CASH" selected>Cash</option>
+            <option value="UPI">UPI</option>
+          </select>
+        </div>
+        <div class="upi-fields" data-upi-fields hidden>
+          <div class="mb-3">
+            <label class="form-label" for="udhariUpiApp">UPI app</label>
+            <select class="form-select" id="udhariUpiApp" name="upi_app" data-upi-app-select>
+              <option value="">Choose an app</option>
+              <option>Google Pay</option><option>PhonePe</option><option>Paytm</option><option>BHIM</option><option>Other UPI</option>
+            </select>
+          </div>
+          <div class="mb-3" data-custom-upi-fields hidden>
+            <label class="form-label" for="customUdhariUpiApp">Other app name <span class="optional-label">OPTIONAL</span></label>
+            <input class="form-control" id="customUdhariUpiApp" name="custom_upi_app" type="text" maxlength="40">
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="udhariDescription">Description <span class="optional-label">OPTIONAL</span></label>
+          <textarea class="form-control" id="udhariDescription" name="description" rows="2" maxlength="255" placeholder="Why was the money given?"></textarea>
+        </div>
+        <button class="btn btn-primary w-100" type="submit" data-loading-text="Saving udhari...">Save Udhari <i class="bi bi-arrow-right ms-1"></i></button>
+      </form>
+    </section>
+
+    <section class="udhari-panel udhari-list-panel" aria-labelledby="udhariListHeading">
+      <div class="udhari-panel-heading">
+        <div><span class="eyebrow">YOUR PERSONAL COLLECTIONS</span><h2 id="udhariListHeading">{{ "Open" if status == "OPEN" else "Closed" }} Udhari</h2></div>
+        <span class="udhari-panel-mark"><i class="bi bi-journal-check"></i></span>
+      </div>
+      <nav class="udhari-filter-tabs" aria-label="Filter Udhari requests">
+        <a class="{% if status == 'OPEN' %}active{% endif %}" href="{{ url_for('udhari.index', status='OPEN') }}">Open <span>{{ summary.open_count }}</span></a>
+        <a class="{% if status == 'CLOSED' %}active{% endif %}" href="{{ url_for('udhari.index', status='CLOSED') }}">Closed <span>{{ summary.closed_count }}</span></a>
+      </nav>
+
+      {% if entries %}
+        <div class="udhari-entry-list">
+          {% for entry in entries %}
+            <article class="udhari-entry-card">
+              <div class="udhari-entry-top">
+                <div class="udhari-person-mark"><i class="bi bi-person"></i></div>
+                <div class="udhari-person-details">
+                  <h3>{{ entry.borrower_name }}</h3>
+                  {% if entry.borrower_phone %}<a href="tel:{{ entry.borrower_phone }}">{{ entry.borrower_phone }}</a>{% endif %}
+                </div>
+                <span class="udhari-status-badge{% if entry.status == 'CLOSED' %} udhari-status-closed{% endif %}">{{ entry.status }}</span>
+              </div>
+              <div class="udhari-entry-meta">
+                <span><i class="bi bi-calendar3 me-1"></i>{{ entry.given_on.strftime("%b %d, %Y") }}</span>
+                <span class="udhari-payment-badge"><i class="bi {% if entry.payment_mode == 'UPI' %}bi-phone{% else %}bi-cash{% endif %} me-1"></i>{{ entry.payment_label }}</span>
+              </div>
+              {% if entry.description %}<p class="udhari-description">{{ entry.description }}</p>{% endif %}
+              <div class="udhari-amount-grid">
+                <div><small>Given</small><strong>{{ entry.total_given|inr }}</strong></div>
+                <div><small>Received</small><strong>{{ entry.total_repaid|inr }}</strong></div>
+                <div class="udhari-remaining"><small>Remaining</small><strong>{{ entry.remaining_amount|inr }}</strong></div>
+              </div>
+
+              {% if entry.settlements %}
+                <details class="udhari-history">
+                  <summary>Repayment history <span>{{ entry.settlements|length }}</span><i class="bi bi-chevron-down"></i></summary>
+                  <ul>
+                    {% for repayment in entry.settlements %}
+                      <li>
+                        <span><strong>{{ repayment.paid_amount|inr }}</strong><small>{{ repayment.settled_on.strftime("%b %d, %Y") }} · {{ repayment.payment_label }}{% if repayment.note %} · {{ repayment.note }}{% endif %}</small></span>
+                      </li>
+                    {% endfor %}
+                  </ul>
+                </details>
+              {% endif %}
+
+              {% if entry.status == "OPEN" %}
+                <details class="udhari-settle-details">
+                  <summary><i class="bi bi-check2-circle me-1"></i>Record repayment</summary>
+                  <form method="post" action="{{ url_for('udhari.settle', udhari_id=entry.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="row g-2">
+                      <div class="col-6">
+                        <label class="form-label" for="paidAmount{{ entry.id }}">Paid amount</label>
+                        <div class="input-group expense-amount-group"><span class="input-group-text">₹</span><input class="form-control" id="paidAmount{{ entry.id }}" name="paid_amount" type="number" min="0.01" max="{{ entry.remaining_amount }}" step="0.01" required></div>
+                      </div>
+                      <div class="col-6">
+                        <label class="form-label" for="settledOn{{ entry.id }}">Date received</label>
+                        <input class="form-control" id="settledOn{{ entry.id }}" name="settled_on" type="date" value="{{ today.isoformat() }}" required>
+                      </div>
+                      <div class="col-12">
+                        <label class="form-label" for="settleMode{{ entry.id }}">Payment mode</label>
+                        <select class="form-select" id="settleMode{{ entry.id }}" name="payment_mode" data-payment-mode required><option value="CASH" selected>Cash</option><option value="UPI">UPI</option></select>
+                      </div>
+                      <div class="col-12 upi-fields" data-upi-fields hidden>
+                        <label class="form-label" for="settleApp{{ entry.id }}">UPI app</label>
+                        <select class="form-select" id="settleApp{{ entry.id }}" name="upi_app" data-upi-app-select><option value="">Choose an app</option><option>Google Pay</option><option>PhonePe</option><option>Paytm</option><option>BHIM</option><option>Other UPI</option></select>
+                        <div class="mt-2" data-custom-upi-fields hidden><label class="form-label" for="customSettleApp{{ entry.id }}">Other app name <span class="optional-label">OPTIONAL</span></label><input class="form-control" id="customSettleApp{{ entry.id }}" name="custom_upi_app" type="text" maxlength="40"></div>
+                      </div>
+                      <div class="col-12">
+                        <label class="form-label" for="repaymentNote{{ entry.id }}">Note <span class="optional-label">OPTIONAL</span></label>
+                        <input class="form-control" id="repaymentNote{{ entry.id }}" name="note" type="text" maxlength="200">
+                      </div>
+                    </div>
+                    <button class="btn btn-primary btn-sm w-100 mt-3" type="submit" data-loading-text="Recording payment...">Record repayment</button>
+                  </form>
+                </details>
+                {% if entry.remaining_amount == 0 %}
+                  <form method="post" action="{{ url_for('udhari.close', udhari_id=entry.id) }}" class="udhari-close-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="btn btn-quiet btn-sm" type="submit" data-loading-text="Closing request...">Close Request</button>
+                  </form>
+                {% else %}
+                  <small class="udhari-close-note"><i class="bi bi-lock me-1"></i>Close is available after full repayment.</small>
+                {% endif %}
+              {% else %}
+                <div class="udhari-closed-note"><i class="bi bi-check-circle-fill me-1"></i>Fully repaid and closed{% if entry.closed_at %} · {{ entry.closed_at.strftime("%b %d, %Y") }}{% endif %}</div>
+              {% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="expense-empty-state">
+          <i class="bi {% if status == 'OPEN' %}bi-journal-plus{% else %}bi-check2-circle{% endif %}"></i>
+          <strong>{% if status == "OPEN" %}No open Udhari{% else %}No closed Udhari yet{% endif %}</strong>
+          <span>{% if status == "OPEN" %}Record money you have given to start tracking repayments.{% else %}Fully repaid requests will appear here.{% endif %}</span>
+        </div>
+      {% endif %}
+    </section>
+  </div>
+</section>
+{% endblock %}

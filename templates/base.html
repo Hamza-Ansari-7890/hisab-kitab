@@ -29,6 +29,12 @@
       </a>
       <div class="navbar-actions">
         {% if current_user.is_authenticated %}
+          <a class="btn btn-primary-soft btn-sm px-2 notification-nav-link" href="{{ url_for('notifications.index') }}" aria-label="Notifications, {{ notification_unread_count }} unread" title="Notifications">
+            <i class="bi bi-bell"></i><span class="d-none d-md-inline ms-1">Notifications</span>
+            {% if notification_unread_count %}<span class="notification-nav-badge" aria-hidden="true">{{ "99+" if notification_unread_count > 99 else notification_unread_count }}</span>{% endif %}
+          </a>
+          <a class="btn btn-primary-soft btn-sm px-2" href="{{ url_for('udhari.index') }}" aria-label="Udhari and Paisa Vasooli" title="Udhari & Vasooli"><i class="bi bi-cash-coin"></i><span class="d-none d-md-inline ms-1">Udhari</span></a>
+          <a class="btn btn-primary-soft btn-sm px-2" href="{{ url_for('expenses.index') }}" aria-label="Personal expenses" title="Personal expenses"><i class="bi bi-wallet2"></i><span class="d-none d-md-inline ms-1">Expenses</span></a>
           <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button class="btn btn-quiet btn-sm" type="submit" data-loading-text="Signing out..."><i class="bi bi-box-arrow-right me-1"></i> Sign out</button>
@@ -45,22 +51,44 @@
     </div>
   </nav>
 
+  {% set budget_notice = namespace(message=None) %}
   <main>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% if messages %}
         <div class="flash-stack container" aria-live="polite" aria-atomic="true">
           {% for category, message in messages %}
-            <div class="alert hk-alert alert-{{ category }} alert-dismissible fade show" role="alert">
-              <i class="bi {% if category == 'success' %}bi-check-circle-fill{% elif category == 'danger' %}bi-exclamation-triangle-fill{% else %}bi-info-circle-fill{% endif %} me-2"></i>
+            <div class="alert hk-alert alert-{{ 'danger' if category == 'budget-exceeded' else category }} alert-dismissible fade show{% if category == 'budget-exceeded' %} budget-exceeded-flash{% endif %}" role="alert">
+              <i class="bi {% if category == 'success' %}bi-check-circle-fill{% elif category in ['danger', 'budget-exceeded'] %}bi-exclamation-triangle-fill{% else %}bi-info-circle-fill{% endif %} me-2"></i>
               {{ message }}
               <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
+            {% if category == "budget-exceeded" %}
+              {% set budget_notice.message = message %}
+            {% endif %}
           {% endfor %}
         </div>
       {% endif %}
     {% endwith %}
     {% block content %}{% endblock %}
   </main>
+  {% if budget_notice.message %}
+    <div class="modal fade budget-guard-modal" id="budgetExceededModal" tabindex="-1" aria-labelledby="budgetExceededTitle" aria-hidden="true" data-auto-show="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-body">
+            <span class="budget-guard-icon"><i class="bi bi-exclamation-triangle-fill"></i></span>
+            <span class="eyebrow">MONTHLY BUDGET GUARD</span>
+            <h2 id="budgetExceededTitle">Expense not added</h2>
+            <p>{{ budget_notice.message }}</p>
+            <div class="budget-guard-actions">
+              <button class="btn btn-quiet" type="button" data-bs-dismiss="modal">Review expense</button>
+              <a class="btn btn-primary" href="{{ url_for('expenses.index') }}">Manage budget</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  {% endif %}
   <aside class="pwa-install-banner container" id="pwaInstallBanner" hidden aria-live="polite">
     <span class="pwa-install-message" id="pwaInstallMessage"></span>
     <button class="btn btn-primary-soft btn-sm" id="pwaInstallButton" type="button" hidden>Install App</button>

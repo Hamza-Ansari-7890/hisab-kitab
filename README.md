@@ -78,3 +78,64 @@ across their groups, and groups are categorized by new/solo, unsettled, and
 settled status. Leaving is allowed only at an exact zero group balance; both
 amounts owed and amounts due to the departing member must be cleared first. The
 last active member cannot leave, so the group and its history remain accessible.
+
+## Personal expenses and monthly budgets
+
+After deploying the personal expense tracker changes, run
+`python -m flask --app app init-db` to create the monthly budget and personal
+expense tables. Signed-in users can open **Personal Expenses** from the main
+navigation or overview, select a month, set an explicit budget, and record or
+delete categorized expenses with routine notes. Monthly budgets never increase
+automatically. Expenses are blocked if they would exceed the saved monthly
+budget or today's calculated safe daily limit (calculated using India Standard
+Time); changing the monthly budget is an explicit user action. The service uses
+the server-side TTL cache for
+month-scoped summary and expense-log reads and invalidates the affected user's
+month after successful writes.
+
+## Udhari and Paisa Vasooli
+
+After deploying the Udhari tracker changes, run
+`python -m flask --app app init-db` to create the Udhari entry and repayment
+tables. Signed-in users can record money given, add cash or UPI repayments, and
+review the complete repayment history. A request closes automatically when it
+is fully repaid; closing an outstanding request is not allowed, so unpaid
+amounts remain visible in active Paisa Vasooli.
+
+The homepage's Paisa Vasooli total combines pairwise group receivables and open
+Udhari balances. Udhari summary, entry history, and the segregated breakdown
+use per-user cache-aside keys. New entries, repayments, and closures invalidate
+those keys and the homepage summary; existing group-write invalidation also
+clears the combined vasooli cache for every affected group member.
+
+## Meme notifications
+
+Run `python -m flask --app app init-db` after deployment to create the
+notification and tone-preference tables. Signed-in users can review all, unread,
+or monthly vasooli updates from the notification bell and choose a saved Clean
+/ Veg or Cheeky tone. Group split, membership, and settlement changes, Udhari
+entries and repayments, and blocked budget overruns generate notifications.
+The homepage creates at most one monthly vasooli digest per user and month;
+database uniqueness keeps this idempotent across worker restarts. Notification
+feeds and unread counts use the server-side TTL cache, invalidated when an
+alert is created, read, or the user's tone changes.
+
+## GitHub push checklist
+
+Before pushing, confirm the intended branch and review the staged file list.
+Local `.env` files, virtual environments, bytecode, and temporary files are
+ignored. Never stage credentials or production data.
+
+```powershell
+git status
+git diff --check
+git add -A
+git diff --cached --name-only
+# Review the staged file list before committing.
+git commit -m "Add meme notifications and monthly vasooli digest"
+git push origin HEAD
+```
+
+Deployments must set `SECRET_KEY` and the database connection values as
+environment variables. Run the `init-db` command after deploying schema
+changes; it creates missing tables without deleting existing data.

@@ -37,6 +37,7 @@ from services.cache import (
     set_cache,
 )
 from services.settlements import build_group_page_settlement_summary
+from services.meme_notifications import create_event_notifications
 
 groups_bp = Blueprint("groups", __name__, url_prefix="/groups")
 INVITE_CODE_PATTERN = re.compile(r"^HK-[A-Z2-9]{8}$")
@@ -47,9 +48,11 @@ def _invalidate_group_and_members(group_id, *additional_user_ids):
     invalidate_group_cache(group_id)
     for user_id in additional_user_ids:
         invalidate_user_cache(user_id)
-    member_ids = {member["id"] for member in get_group_members(group_id)}
+    members = get_group_members(group_id)
+    member_ids = {member["id"] for member in members}
     for user_id in member_ids:
         invalidate_user_cache(user_id)
+    return members
 
 
 @groups_bp.post("/create")
@@ -104,7 +107,21 @@ def join():
         flash("You’re already a member of {}.".format(group["name"]), "info")
         return redirect(url_for("home"))
 
-    _invalidate_group_and_members(group["id"], current_user.id)
+    members = _invalidate_group_and_members(group["id"], current_user.id)
+    create_event_notifications(
+        "MEMBER_JOINED",
+        [
+            {
+                "user_id": member["id"],
+                "context": {
+                    "member_name": current_user.full_name,
+                    "group_name": group["name"],
+                },
+            }
+            for member in members
+            if member["id"] != current_user.id
+        ],
+    )
     flash("You joined {}. It’s now in Your Groups.".format(group["name"]), "success")
     return redirect(url_for("home"))
 
@@ -222,7 +239,25 @@ def create_split(group_id):
         flash(str(error), "danger")
         return redirect(url_for("groups.group_detail", group_id=group_id))
 
-    _invalidate_group_and_members(group_id)
+    members = _invalidate_group_and_members(group_id)
+    member_names = {member["id"]: member["full_name"] for member in members}
+    create_event_notifications(
+        "SPLIT_CREATED",
+        [
+            {
+                "user_id": user_id,
+                "context": {
+                    "actor_name": current_user.full_name,
+                    "group_name": group["name"],
+                    "split_title": title,
+                    "amount": total_amount,
+                    "member_share": share_amount,
+                },
+            }
+            for user_id, share_amount in shares
+            if user_id != current_user.id and user_id in member_names
+        ],
+    )
     flash("Your split was added to the group ledger.", "success")
     return redirect(url_for("groups.group_detail", group_id=group_id))
 
@@ -230,7 +265,8 @@ def create_split(group_id):
 @groups_bp.post("/<int:group_id>/splits/<int:split_id>/edit")
 @login_required
 def edit_split(group_id, split_id):
-    if get_group_for_member(group_id, current_user.id) is None:
+    group = get_group_for_member(group_id, current_user.id)
+    if group is None:
         flash("That group is unavailable or you are not a member.", "warning")
         return redirect(url_for("home"))
 
@@ -257,7 +293,23 @@ def edit_split(group_id, split_id):
     except ValueError as error:
         flash(str(error), "danger")
     else:
-        _invalidate_group_and_members(group_id)
+        members = _invalidate_group_and_members(group_id)
+        create_event_notifications(
+            "SPLIT_EDITED",
+            [
+                {
+                    "user_id": member["id"],
+                    "context": {
+                        "actor_name": current_user.full_name,
+                        "group_name": group["name"],
+                        "split_title": title,
+                        "amount": total_amount,
+                    },
+                }
+                for member in members
+                if member["id"] != current_user.id
+            ],
+        )
         flash("Split updated. Group balances have been recalculated.", "success")
     return redirect(url_for("groups.group_detail", group_id=group_id))
 
@@ -265,18 +317,36 @@ def edit_split(group_id, split_id):
 @groups_bp.post("/<int:group_id>/splits/<int:split_id>/delete")
 @login_required
 def remove_split(group_id, split_id):
-    if get_group_for_member(group_id, current_user.id) is None:
+    group = get_group_for_member(group_id, current_user.id)
+    if group is None:
         flash("That group is unavailable or you are not a member.", "warning")
         return redirect(url_for("home"))
 
     try:
-        delete_group_split(group_id, split_id, current_user.id)
+        deleted_split = delete_group_split(group_id, split_id, current_user.id)
     except PermissionError:
         flash("Only the person who created this split can delete it.", "danger")
     except LookupError:
         flash("That split is no longer available.", "warning")
     else:
-        _invalidate_group_and_members(group_id)
+        members = _invalidate_group_and_members(group_id)
+        if deleted_split is not None:
+            create_event_notifications(
+                "SPLIT_DELETED",
+                [
+                    {
+                        "user_id": member["id"],
+                        "context": {
+                            "actor_name": current_user.full_name,
+                            "group_name": group["name"],
+                            "split_title": deleted_split["title"],
+                            "amount": deleted_split["total_amount"],
+                        },
+                    }
+                    for member in members
+                    if member["id"] != current_user.id
+                ],
+            )
         flash("Split deleted. Group balances have been recalculated.", "success")
     return redirect(url_for("groups.group_detail", group_id=group_id))
 
@@ -334,7 +404,21 @@ def settle_group(group_id):
         flash(str(error), "danger")
         return redirect(url_for("groups.group_detail", group_id=group_id, tab="settle-up"))
 
-    _invalidate_group_and_members(group_id)
+    members = _invalidate_group_and_members(group_id)
+    member_ids = {member["id"] for member in members}
+    recipients = [
+        {
+            "user_id": user_id,
+            "context": {
+                "payer_name": current_user.full_name,
+                "context_name": group["name"],
+                "amount": amount,
+            },
+        }
+        for user_id in (current_user.id, payee_id)
+        if user_id in member_ids
+    ]
+    create_event_notifications("SETTLEMENT_MADE", recipients)
     flash("Payment recorded. The group balances have been updated.", "success")
     return redirect(url_for("groups.group_detail", group_id=group_id, tab="settle-up"))
 
