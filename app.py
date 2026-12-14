@@ -1,7 +1,7 @@
 import click
 import secrets
 
-from flask import Flask, redirect, render_template, session, url_for
+from flask import Flask, redirect, render_template, send_from_directory, session, url_for
 from flask_login import LoginManager, current_user, login_required
 
 from config import Config
@@ -14,6 +14,7 @@ from db import (
 from routes.auth import auth_bp
 from routes.groups import groups_bp
 from services.currency import format_inr
+from services.cache import get_cache, get_cache_version, set_cache
 
 login_manager = LoginManager()
 login_manager.login_view = "auth.login"
@@ -48,7 +49,17 @@ def create_app(config_class=Config):
     @app.get("/")
     @login_required
     def home():
-        group_overview = get_user_group_overview(current_user.id)
+        cache_key = "homepage_summary:{}".format(current_user.id)
+        group_overview = get_cache(cache_key)
+        if group_overview is None:
+            cache_version = get_cache_version(cache_key)
+            group_overview = get_user_group_overview(current_user.id)
+            set_cache(
+                cache_key,
+                group_overview,
+                ttl=app.config["CACHE_TTL_SECONDS"],
+                expected_version=cache_version,
+            )
         created_group = session.pop("created_group", None)
         submission_token = None
         if created_group is None:
@@ -71,6 +82,17 @@ def create_app(config_class=Config):
         if current_user.is_authenticated:
             return redirect(url_for("home"))
         return redirect(url_for("auth.login"))
+
+    @app.get("/offline")
+    def offline():
+        return render_template("offline.html")
+
+    @app.get("/sw.js")
+    def service_worker():
+        response = send_from_directory(app.static_folder, "sw.js")
+        response.headers["Service-Worker-Allowed"] = "/"
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(groups_bp)

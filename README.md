@@ -37,6 +37,31 @@ Set `SESSION_COOKIE_SECURE=true` when serving the application over HTTPS.
 Registration creates a username from the full name when one is not supplied;
 users can sign in using that username or their email address.
 
+## Caching and deployment
+
+The dashboard summary and group detail reads are held in a thread-safe,
+per-process TTL cache (45 seconds by default; set `CACHE_TTL_SECONDS` to
+change it). Successful group, membership, split, settlement, and leave writes
+invalidate the affected group and member dashboard caches. Flask's signed
+session cookie continues to hold only small authentication, CSRF, and UI
+tokens; query results stay on the server.
+
+The in-memory cache is shared between threads in one process, not between
+Gunicorn worker processes. Run with one worker (for example,
+`gunicorn --workers 1 --threads 4 app:app`) to ensure write invalidations are
+immediately visible to every request. With multiple workers, each worker has
+an independent cache, so use a shared cache backend before scaling beyond one
+worker.
+
+## Progressive Web App
+
+The app includes an installable PWA manifest and Android/iOS/Desktop install
+guidance. Serve it over HTTPS (or localhost during development). The service
+worker caches only same-origin static assets; all page navigations use the
+network and show a friendly offline page only when the network is unavailable.
+Authenticated pages, financial data, and form submissions are not cached for
+offline use.
+
 ## Shared groups
 
 After updating an existing installation, run `python -m flask --app app init-db`

@@ -2,7 +2,16 @@ import re
 import secrets
 from decimal import Decimal, InvalidOperation
 
-from flask import Blueprint, flash, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint,
+    current_app,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_login import current_user, login_required
 
 from db import (
@@ -20,11 +29,27 @@ from db import (
     update_group_split,
 )
 from services.currency import format_inr
+from services.cache import (
+    get_cache,
+    get_cache_version,
+    invalidate_group_cache,
+    invalidate_user_cache,
+    set_cache,
+)
 from services.settlements import build_group_page_settlement_summary
 
 groups_bp = Blueprint("groups", __name__, url_prefix="/groups")
 INVITE_CODE_PATTERN = re.compile(r"^HK-[A-Z2-9]{8}$")
 MAX_SPLIT_AMOUNT = Decimal("99999999.99")
+
+
+def _invalidate_group_and_members(group_id, *additional_user_ids):
+    invalidate_group_cache(group_id)
+    for user_id in additional_user_ids:
+        invalidate_user_cache(user_id)
+    member_ids = {member["id"] for member in get_group_members(group_id)}
+    for user_id in member_ids:
+        invalidate_user_cache(user_id)
 
 
 @groups_bp.post("/create")
@@ -53,6 +78,7 @@ def create():
         return redirect(
             url_for("groups.group_detail", group_id=created_group["id"])
         )
+    _invalidate_group_and_members(created_group["id"], current_user.id)
     session["created_group"] = {
         "id": created_group["id"],
         "name": name,
@@ -78,6 +104,7 @@ def join():
         flash("You’re already a member of {}.".format(group["name"]), "info")
         return redirect(url_for("home"))
 
+    _invalidate_group_and_members(group["id"], current_user.id)
     flash("You joined {}. It’s now in Your Groups.".format(group["name"]), "success")
     return redirect(url_for("home"))
 
@@ -85,7 +112,21 @@ def join():
 @groups_bp.get("/<int:group_id>")
 @login_required
 def group_detail(group_id):
-    page_data = get_group_page_data(group_id, current_user.id)
+    cache_key = "group_detail:{}:{}".format(group_id, current_user.id)
+    page_data = get_cache(cache_key)
+    if page_data is not None:
+        if get_group_for_member(group_id, current_user.id) is None:
+            page_data = None
+    else:
+        cache_version = get_cache_version(cache_key)
+        page_data = get_group_page_data(group_id, current_user.id)
+        if page_data is not None:
+            set_cache(
+                cache_key,
+                page_data,
+                ttl=current_app.config["CACHE_TTL_SECONDS"],
+                expected_version=cache_version,
+            )
     if page_data is None:
         flash("That group is unavailable or you are not a member.", "warning")
         return redirect(url_for("home"))
@@ -181,6 +222,7 @@ def create_split(group_id):
         flash(str(error), "danger")
         return redirect(url_for("groups.group_detail", group_id=group_id))
 
+    _invalidate_group_and_members(group_id)
     flash("Your split was added to the group ledger.", "success")
     return redirect(url_for("groups.group_detail", group_id=group_id))
 
@@ -215,6 +257,7 @@ def edit_split(group_id, split_id):
     except ValueError as error:
         flash(str(error), "danger")
     else:
+        _invalidate_group_and_members(group_id)
         flash("Split updated. Group balances have been recalculated.", "success")
     return redirect(url_for("groups.group_detail", group_id=group_id))
 
@@ -233,6 +276,7 @@ def remove_split(group_id, split_id):
     except LookupError:
         flash("That split is no longer available.", "warning")
     else:
+        _invalidate_group_and_members(group_id)
         flash("Split deleted. Group balances have been recalculated.", "success")
     return redirect(url_for("groups.group_detail", group_id=group_id))
 
@@ -290,6 +334,7 @@ def settle_group(group_id):
         flash(str(error), "danger")
         return redirect(url_for("groups.group_detail", group_id=group_id, tab="settle-up"))
 
+    _invalidate_group_and_members(group_id)
     flash("Payment recorded. The group balances have been updated.", "success")
     return redirect(url_for("groups.group_detail", group_id=group_id, tab="settle-up"))
 
@@ -332,5 +377,6 @@ def leave_group(group_id):
         flash("That group is unavailable or you are not a member.", "warning")
         return redirect(url_for("home"))
 
+    _invalidate_group_and_members(group_id, current_user.id)
     flash("You left the group. Your ledger history remains available to its members.", "success")
     return redirect(url_for("home"))

@@ -34,6 +34,7 @@ class Config:
         "true",
         "yes",
     }
+    CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "45"))
 
     @classmethod
     def validate(cls):
