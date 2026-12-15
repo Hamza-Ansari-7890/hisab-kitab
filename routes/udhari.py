@@ -19,6 +19,9 @@ from services.udhari import get_udhari_dashboard
 udhari_bp = Blueprint("udhari", __name__, url_prefix="/udhari")
 
 MAX_AMOUNT = Decimal("99999999.99")
+UDHARI_PER_PAGE = 20
+REPAYMENTS_PER_PAGE = 20
+MAX_PAGE_NUMBER = 2147483647
 PAYMENT_MODES = {"CASH", "UPI"}
 UPI_APPS = {"Google Pay", "PhonePe", "Paytm", "BHIM", "Other UPI"}
 
@@ -71,27 +74,64 @@ def _payment_details(form):
 
 
 def _redirect_to_tracker(status="OPEN"):
+    if request.form.get("return_to") == "home":
+        return redirect(url_for("home"))
     if status not in ("OPEN", "CLOSED"):
         status = "OPEN"
     return redirect(url_for("udhari.index", status=status))
 
 
+def _parse_page(raw_page, label):
+    try:
+        page = int(raw_page)
+    except (TypeError, ValueError):
+        page = None
+    if page is None or not 1 <= page <= MAX_PAGE_NUMBER:
+        flash("Choose a valid {} page.".format(label), "warning")
+        return 1
+    return page
+
+
 @udhari_bp.get("")
 @login_required
 def index():
-    dashboard = get_udhari_dashboard(current_user.id)
     status = request.args.get("status", "OPEN").strip().upper()
     if status not in ("OPEN", "CLOSED"):
         status = "OPEN"
-    entries = [
-        entry for entry in dashboard["entries"] if entry["status"] == status
-    ]
+    page = _parse_page(request.args.get("page", "1"), "Udhari")
+    settlements_page = _parse_page(
+        request.args.get("settlements_page", "1"), "repayment history"
+    )
+    dashboard = get_udhari_dashboard(
+        current_user.id,
+        status=status,
+        page=page,
+        per_page=UDHARI_PER_PAGE,
+        settlements_page=settlements_page,
+        settlements_per_page=REPAYMENTS_PER_PAGE,
+    )
+    entries_pagination = dashboard["entries_pagination"]
+    repayment_pagination = dashboard["repayment_pagination"]
+    if (
+        entries_pagination["page"] != page
+        or repayment_pagination["page"] != settlements_page
+    ):
+        return redirect(
+            url_for(
+                "udhari.index",
+                status=status,
+                page=entries_pagination["page"],
+                settlements_page=repayment_pagination["page"],
+            )
+        )
     return render_template(
         "udhari.html",
-        entries=entries,
+        entries=dashboard["entries"],
+        entries_pagination=entries_pagination,
+        repayments=dashboard["settlements"],
+        repayment_pagination=repayment_pagination,
         status=status,
         summary=dashboard["summary"],
-        breakdown=dashboard["breakdown"],
         today=today_in_india(),
     )
 
@@ -183,7 +223,7 @@ def settle(udhari_id):
 
     invalidate_udhari_cache(current_user.id)
     push_event_notifications(
-        "SETTLEMENT_MADE",
+        "UDHARI_SETTLEMENT",
         [
             {
                 "user_id": current_user.id,

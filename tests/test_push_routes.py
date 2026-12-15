@@ -141,21 +141,26 @@ class PushRouteTests(unittest.TestCase):
         response.close()
 
     def test_authenticated_navigation_exposes_only_public_vapid_key(self):
-        overview = {"groups": [], "total_pay": 0, "total_receive": 0}
-        dashboard = {
-            "breakdown": {
-                "combined_vasooli_total": 0,
-                "group_vasooli_total": 0,
-                "group_items": [],
-                "udhari_vasooli_total": 0,
-                "udhari_items": [],
-            }
+        budget_summary = {
+            "budget_amount": 1000,
+            "total_spent": 100,
+            "remaining_budget": 900,
+            "is_exceeded": False,
+            "is_daily_limit_exceeded": False,
         }
-        with patch.object(app_module, "get_user_group_overview", return_value=overview):
-            with patch.object(
-                app_module, "get_udhari_dashboard", return_value=dashboard
-            ), self._logged_in():
-                response = self.client.get("/")
+        with patch.object(
+            app_module,
+            "get_personal_expense_summary",
+            return_value=budget_summary,
+        ), patch.object(
+            app_module,
+            "get_udhari_summary",
+            return_value={
+                "udhari_vasooli_total": 0,
+                "open_count": 0,
+            },
+        ), self._logged_in():
+            response = self.client.get("/")
 
         page = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 200)
@@ -163,6 +168,9 @@ class PushRouteTests(unittest.TestCase):
         self.assertNotIn("private-key", page)
         self.assertIn('id="devicePushToggle"', page)
         self.assertIn("Udhari / Paisa Vasooli", page)
+        self.assertIn("Add an expense", page)
+        self.assertIn("Add Udhari", page)
+        self.assertNotIn("New Group", page)
         self.assertNotIn("notification-nav-link", page)
         response.close()
 

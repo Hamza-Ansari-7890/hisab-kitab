@@ -7,9 +7,9 @@
     <div>
       <span class="eyebrow">PERSONAL CREDIT LEDGER</span>
       <h1>Udhari &amp; Paisa Vasooli</h1>
-      <p>Keep every loan, repayment, and remaining rupee in one place.</p>
+      <p>Keep every loan, repayment, and remaining rupee in one place. <a href="{{ url_for('home') }}#addUdhariForm">Add new Udhari on the overview</a>.</p>
     </div>
-    <a class="btn btn-primary" href="#addUdhari"><i class="bi bi-plus-lg me-1"></i>Add Udhari</a>
+    <a class="btn btn-primary" href="{{ url_for('home') }}#addUdhariForm"><i class="bi bi-plus-lg me-1"></i>Add Udhari</a>
   </header>
 
   <section class="udhari-summary-grid" aria-label="Udhari totals">
@@ -30,96 +30,15 @@
     </article>
   </section>
 
-  <section class="vasooli-page-breakdown" id="vasooli-breakdown" aria-labelledby="vasooliPageHeading">
-    <div class="udhari-section-heading">
-      <div><span class="eyebrow">SEGREGATED COLLECTIONS</span><h2 id="vasooliPageHeading">Paisa Vasooli <span>{{ breakdown.combined_vasooli_total|inr }}</span></h2></div>
-    </div>
-    <div class="vasooli-page-grid">
-      <article class="vasooli-page-bucket">
-        <div class="vasooli-breakdown-heading"><h3>From Groups</h3><strong>{{ breakdown.group_vasooli_total|inr }}</strong></div>
-        {% if breakdown.group_items %}
-          <ul class="vasooli-breakdown-list">
-            {% for item in breakdown.group_items %}
-              <li><span><strong>{{ item.group_name }}</strong><small>{{ item.borrower_name }} owes</small></span><b>{{ item.amount|inr }}</b></li>
-            {% endfor %}
-          </ul>
-        {% else %}<p class="vasooli-empty-copy">No group receivables right now.</p>{% endif %}
-      </article>
-      <article class="vasooli-page-bucket">
-        <div class="vasooli-breakdown-heading"><h3>From Udhari</h3><strong>{{ breakdown.udhari_vasooli_total|inr }}</strong></div>
-        {% if breakdown.udhari_items %}
-          <ul class="vasooli-breakdown-list">
-            {% for item in breakdown.udhari_items %}
-              <li><span><strong>{{ item.borrower_name }}</strong><small>{{ item.description or "Personal udhari" }} · {{ item.given_on.strftime("%b %d, %Y") }}</small></span><b>{{ item.amount|inr }}</b></li>
-            {% endfor %}
-          </ul>
-        {% else %}<p class="vasooli-empty-copy">No open udhari to collect.</p>{% endif %}
-      </article>
-    </div>
-  </section>
-
   <div class="udhari-workspace">
-    <section class="udhari-panel udhari-entry-panel" id="addUdhari" aria-labelledby="addUdhariHeading">
-      <div class="udhari-panel-heading">
-        <div><span class="eyebrow">NEW PERSONAL LEDGER ENTRY</span><h2 id="addUdhariHeading">Record money given</h2></div>
-        <span class="udhari-panel-mark"><i class="bi bi-cash-coin"></i></span>
-      </div>
-      <form method="post" action="{{ url_for('udhari.add') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div class="mb-3">
-          <label class="form-label" for="borrowerName">Person name</label>
-          <input class="form-control" id="borrowerName" name="borrower_name" type="text" maxlength="120" autocomplete="name" required>
-        </div>
-        <div class="row g-3">
-          <div class="col-12 col-sm-6">
-            <label class="form-label" for="borrowerPhone">Phone <span class="optional-label">OPTIONAL</span></label>
-            <input class="form-control" id="borrowerPhone" name="borrower_phone" type="tel" maxlength="20" autocomplete="tel">
-          </div>
-          <div class="col-12 col-sm-6">
-            <label class="form-label" for="givenOn">Date given</label>
-            <input class="form-control" id="givenOn" name="given_on" type="date" value="{{ today.isoformat() }}" required>
-          </div>
-        </div>
-        <div class="mt-3 mb-3">
-          <label class="form-label" for="udhariAmount">Amount <span class="currency-hint">INR · ₹</span></label>
-          <div class="input-group expense-amount-group"><span class="input-group-text">₹</span><input class="form-control" id="udhariAmount" name="amount" type="number" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" required></div>
-        </div>
-        <div class="mb-3">
-          <label class="form-label" for="udhariPaymentMode">Payment mode</label>
-          <select class="form-select" id="udhariPaymentMode" name="payment_mode" data-payment-mode required>
-            <option value="CASH" selected>Cash</option>
-            <option value="UPI">UPI</option>
-          </select>
-        </div>
-        <div class="upi-fields" data-upi-fields hidden>
-          <div class="mb-3">
-            <label class="form-label" for="udhariUpiApp">UPI app</label>
-            <select class="form-select" id="udhariUpiApp" name="upi_app" data-upi-app-select>
-              <option value="">Choose an app</option>
-              <option>Google Pay</option><option>PhonePe</option><option>Paytm</option><option>BHIM</option><option>Other UPI</option>
-            </select>
-          </div>
-          <div class="mb-3" data-custom-upi-fields hidden>
-            <label class="form-label" for="customUdhariUpiApp">Other app name <span class="optional-label">OPTIONAL</span></label>
-            <input class="form-control" id="customUdhariUpiApp" name="custom_upi_app" type="text" maxlength="40">
-          </div>
-        </div>
-        <div class="mb-3">
-          <label class="form-label" for="udhariDescription">Description <span class="optional-label">OPTIONAL</span></label>
-          <textarea class="form-control" id="udhariDescription" name="description" rows="2" maxlength="255" placeholder="Why was the money given?"></textarea>
-        </div>
-        <button class="btn btn-primary w-100" type="submit" data-loading-text="Saving udhari...">Save Udhari <i class="bi bi-arrow-right ms-1"></i></button>
-      </form>
-    </section>
-
     <section class="udhari-panel udhari-list-panel" aria-labelledby="udhariListHeading">
       <div class="udhari-panel-heading">
         <div><span class="eyebrow">YOUR PERSONAL COLLECTIONS</span><h2 id="udhariListHeading">{{ "Open" if status == "OPEN" else "Closed" }} Udhari</h2></div>
         <span class="udhari-panel-mark"><i class="bi bi-journal-check"></i></span>
       </div>
       <nav class="udhari-filter-tabs" aria-label="Filter Udhari requests">
-        <a class="{% if status == 'OPEN' %}active{% endif %}" href="{{ url_for('udhari.index', status='OPEN') }}">Open <span>{{ summary.open_count }}</span></a>
-        <a class="{% if status == 'CLOSED' %}active{% endif %}" href="{{ url_for('udhari.index', status='CLOSED') }}">Closed <span>{{ summary.closed_count }}</span></a>
+        <a class="{% if status == 'OPEN' %}active{% endif %}" href="{{ url_for('udhari.index', status='OPEN', page=1, settlements_page=repayment_pagination.page) }}">Open <span>{{ summary.open_count }}</span></a>
+        <a class="{% if status == 'CLOSED' %}active{% endif %}" href="{{ url_for('udhari.index', status='CLOSED', page=1, settlements_page=repayment_pagination.page) }}">Closed <span>{{ summary.closed_count }}</span></a>
       </nav>
 
       {% if entries %}
@@ -144,19 +63,6 @@
                 <div><small>Received</small><strong>{{ entry.total_repaid|inr }}</strong></div>
                 <div class="udhari-remaining"><small>Remaining</small><strong>{{ entry.remaining_amount|inr }}</strong></div>
               </div>
-
-              {% if entry.settlements %}
-                <details class="udhari-history">
-                  <summary>Repayment history <span>{{ entry.settlements|length }}</span><i class="bi bi-chevron-down"></i></summary>
-                  <ul>
-                    {% for repayment in entry.settlements %}
-                      <li>
-                        <span><strong>{{ repayment.paid_amount|inr }}</strong><small>{{ repayment.settled_on.strftime("%b %d, %Y") }} · {{ repayment.payment_label }}{% if repayment.note %} · {{ repayment.note }}{% endif %}</small></span>
-                      </li>
-                    {% endfor %}
-                  </ul>
-                </details>
-              {% endif %}
 
               {% if entry.status == "OPEN" %}
                 <details class="udhari-settle-details">
@@ -207,8 +113,57 @@
         <div class="expense-empty-state">
           <i class="bi {% if status == 'OPEN' %}bi-journal-plus{% else %}bi-check2-circle{% endif %}"></i>
           <strong>{% if status == "OPEN" %}No open Udhari{% else %}No closed Udhari yet{% endif %}</strong>
-          <span>{% if status == "OPEN" %}Record money you have given to start tracking repayments.{% else %}Fully repaid requests will appear here.{% endif %}</span>
+          <span>{% if status == "OPEN" %}<a href="{{ url_for('home') }}#addUdhariForm">Record money given from the overview.</a>{% else %}Fully repaid requests will appear here.{% endif %}</span>
         </div>
+      {% endif %}
+      {% if entries_pagination.total_pages > 1 %}
+        <nav class="mt-3" aria-label="Udhari entry pages">
+          <ul class="pagination pagination-sm justify-content-between align-items-center mb-0">
+            <li class="page-item{% if not entries_pagination.has_previous %} disabled{% endif %}">
+              {% if entries_pagination.has_previous %}<a class="page-link" href="{{ url_for('udhari.index', status=status, page=entries_pagination.previous_page, settlements_page=repayment_pagination.page) }}">Previous</a>{% else %}<span class="page-link">Previous</span>{% endif %}
+            </li>
+            <li class="page-item disabled"><span class="page-link">Page {{ entries_pagination.page }} of {{ entries_pagination.total_pages }} · {{ entries_pagination.total_items }} entries</span></li>
+            <li class="page-item{% if not entries_pagination.has_next %} disabled{% endif %}">
+              {% if entries_pagination.has_next %}<a class="page-link" href="{{ url_for('udhari.index', status=status, page=entries_pagination.next_page, settlements_page=repayment_pagination.page) }}">Next</a>{% else %}<span class="page-link">Next</span>{% endif %}
+            </li>
+          </ul>
+        </nav>
+      {% endif %}
+    </section>
+
+    <section class="udhari-panel udhari-repayment-panel" aria-labelledby="repaymentHistoryHeading">
+      <div class="udhari-panel-heading">
+        <div><span class="eyebrow">RECORDED PAYMENTS</span><h2 id="repaymentHistoryHeading">Repayment history <span class="expense-log-count">{{ repayment_pagination.total_items }}</span></h2></div>
+        <span class="udhari-panel-mark"><i class="bi bi-clock-history"></i></span>
+      </div>
+      {% if repayments %}
+        <ul class="udhari-repayment-list">
+          {% for repayment in repayments %}
+            <li>
+              <span class="udhari-repayment-icon"><i class="bi bi-check2-circle"></i></span>
+              <span class="udhari-repayment-copy">
+                <strong>{{ repayment.borrower_name }} <span>· {{ repayment.payment_label }}</span></strong>
+                <small>{{ repayment.settled_on.strftime("%b %d, %Y") }}{% if repayment.note %} · {{ repayment.note }}{% endif %}</small>
+              </span>
+              <b>{{ repayment.paid_amount|inr }}</b>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <div class="expense-empty-state"><i class="bi bi-clock-history"></i><strong>No repayments recorded yet</strong><span>Repayments will appear here after you record them on an open Udhari entry.</span></div>
+      {% endif %}
+      {% if repayment_pagination.total_pages > 1 %}
+        <nav class="mt-3" aria-label="Repayment history pages">
+          <ul class="pagination pagination-sm justify-content-between align-items-center mb-0">
+            <li class="page-item{% if not repayment_pagination.has_previous %} disabled{% endif %}">
+              {% if repayment_pagination.has_previous %}<a class="page-link" href="{{ url_for('udhari.index', status=status, page=entries_pagination.page, settlements_page=repayment_pagination.previous_page) }}">Previous</a>{% else %}<span class="page-link">Previous</span>{% endif %}
+            </li>
+            <li class="page-item disabled"><span class="page-link">Page {{ repayment_pagination.page }} of {{ repayment_pagination.total_pages }} · {{ repayment_pagination.total_items }} payments</span></li>
+            <li class="page-item{% if not repayment_pagination.has_next %} disabled{% endif %}">
+              {% if repayment_pagination.has_next %}<a class="page-link" href="{{ url_for('udhari.index', status=status, page=entries_pagination.page, settlements_page=repayment_pagination.next_page) }}">Next</a>{% else %}<span class="page-link">Next</span>{% endif %}
+            </li>
+          </ul>
+        </nav>
       {% endif %}
     </section>
   </div>

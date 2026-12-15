@@ -23,14 +23,26 @@ from services.personal_budget import (
 )
 
 expenses_bp = Blueprint("expenses", __name__, url_prefix="/expenses")
+EXPENSES_PER_PAGE = 20
+MAX_PAGE_NUMBER = 2147483647
 
 
 def _redirect_to_month(month_year):
+    if request.form.get("return_to") == "home":
+        return redirect(url_for("home"))
     try:
         validate_month_year(month_year)
     except ValueError:
         month_year = month_for_date(today_in_india())
     return redirect(url_for("expenses.index", month=month_year))
+
+
+def _parse_page(raw_page):
+    try:
+        page = int(raw_page)
+    except (TypeError, ValueError):
+        return None
+    return page if 1 <= page <= MAX_PAGE_NUMBER else None
 
 
 def _parse_amount(raw_value, allow_zero=False):
@@ -70,21 +82,45 @@ def index():
         flash("Choose a valid month in YYYY-MM format.", "warning")
         return _redirect_to_month(month_for_date(today))
 
+    page = _parse_page(request.args.get("page", "1"))
+    if page is None:
+        flash("Choose a valid expense page.", "warning")
+        return redirect(url_for("expenses.index", month=month_year))
+
     dashboard = get_personal_expense_dashboard(
-        current_user.id, month_year, today=today
+        current_user.id,
+        month_year,
+        today=today,
+        page=page,
+        per_page=EXPENSES_PER_PAGE,
     )
+    pagination = {
+        key: dashboard[key]
+        for key in (
+            "page",
+            "per_page",
+            "total_items",
+            "total_pages",
+            "has_previous",
+            "has_next",
+            "previous_page",
+            "next_page",
+        )
+    }
+    if pagination["page"] != page:
+        return redirect(
+            url_for(
+                "expenses.index",
+                month=month_year,
+                page=pagination["page"],
+            )
+        )
     return render_template(
         "expenses.html",
         month_year=month_year,
         summary=dashboard["summary"],
         expenses=dashboard["expenses"],
-        expense_categories=PERSONAL_EXPENSE_CATEGORIES,
-        today=today,
-        default_spent_on=(
-            today.isoformat()
-            if month_year == month_for_date(today)
-            else "{}-01".format(month_year)
-        ),
+        pagination=pagination,
     )
 
 

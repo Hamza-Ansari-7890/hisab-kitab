@@ -1,32 +1,28 @@
 import click
-import secrets
 
 from flask import (
     Flask,
-    redirect,
     render_template,
     request,
     send_from_directory,
-    session,
-    url_for,
 )
 from flask_login import LoginManager, current_user, login_required
 
 from config import Config
-from db import (
-    get_user_by_id,
-    get_user_group_overview,
-    init_db_app,
-    initialize_database,
-)
+from db import get_user_by_id, init_db_app, initialize_database
 from routes.auth import auth_bp
 from routes.expenses import expenses_bp
-from routes.groups import groups_bp
+from routes.health import health_bp
 from routes.push import push_bp
 from routes.udhari import udhari_bp
 from services.currency import format_inr
-from services.cache import get_cache, get_cache_version, set_cache
-from services.udhari import get_udhari_dashboard
+from services.personal_budget import (
+    PERSONAL_EXPENSE_CATEGORIES,
+    get_personal_expense_summary,
+    month_for_date,
+    today_in_india,
+)
+from services.udhari import get_udhari_summary
 
 login_manager = LoginManager()
 login_manager.login_view = "auth.login"
@@ -63,47 +59,22 @@ def create_app(config_class=Config):
     @app.get("/")
     @login_required
     def home():
-        cache_key = "homepage_summary:{}".format(current_user.id)
-        vasooli_cache_key = "vasooli_breakdown:{}".format(current_user.id)
-        vasooli_cache_version = get_cache_version(vasooli_cache_key)
-        group_overview = get_cache(cache_key)
-        if group_overview is None:
-            cache_version = get_cache_version(cache_key)
-            group_overview = get_user_group_overview(current_user.id)
-            set_cache(
-                cache_key,
-                group_overview,
-                ttl=app.config["CACHE_TTL_SECONDS"],
-                expected_version=cache_version,
-            )
-        udhari_dashboard = get_udhari_dashboard(
+        today = today_in_india()
+        month_year = month_for_date(today)
+        budget_summary = get_personal_expense_summary(
             current_user.id,
-            group_overview=group_overview,
-            expected_breakdown_version=vasooli_cache_version,
+            month_year,
+            today=today,
         )
-        created_group = session.pop("created_group", None)
-        submission_token = None
-        if created_group is None:
-            submission_token = secrets.token_urlsafe(32)
-            tokens = session.get("group_create_tokens", [])
-            if not isinstance(tokens, list):
-                tokens = []
-            tokens.append(submission_token)
-            session["group_create_tokens"] = tokens[-5:]
+        udhari_summary = get_udhari_summary(current_user.id)
         return render_template(
             "home.html",
-            groups=group_overview["groups"],
-            group_totals=group_overview,
-            vasooli_breakdown=udhari_dashboard["breakdown"],
-            created_group=created_group,
-            group_submission_token=submission_token,
+            today=today,
+            month_year=month_year,
+            budget_summary=budget_summary,
+            udhari_summary=udhari_summary,
+            expense_categories=PERSONAL_EXPENSE_CATEGORIES,
         )
-
-    @app.get("/welcome")
-    def welcome():
-        if current_user.is_authenticated:
-            return redirect(url_for("home"))
-        return redirect(url_for("auth.login"))
 
     @app.get("/offline")
     def offline():
@@ -118,10 +89,10 @@ def create_app(config_class=Config):
         return response
 
     app.register_blueprint(auth_bp)
-    app.register_blueprint(groups_bp)
     app.register_blueprint(expenses_bp)
     app.register_blueprint(udhari_bp)
     app.register_blueprint(push_bp)
+    app.register_blueprint(health_bp)
 
     @app.cli.command("init-db")
     def init_db_command():

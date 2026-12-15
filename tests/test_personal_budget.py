@@ -10,6 +10,7 @@ from services.personal_budget import (
     BudgetGuardError,
     check_expense_guard,
     get_personal_expense_dashboard,
+    get_personal_expense_page,
     today_in_india,
     validate_month_year,
 )
@@ -23,36 +24,38 @@ class PersonalBudgetTests(unittest.TestCase):
 
     def test_dashboard_summarizes_budget_spending_categories_and_daily_pace(self):
         today = date(2026, 12, 10)
-        expense_rows = [
-            {
-                "id": 3,
-                "amount": Decimal("100.00"),
-                "category": "Food & Dining",
-                "note": "Lunch",
-                "spent_on": today,
-            },
-            {
-                "id": 2,
-                "amount": Decimal("50.00"),
-                "category": "Food & Dining",
-                "note": "Tea",
-                "spent_on": date(2026, 12, 4),
-            },
-            {
-                "id": 1,
-                "amount": Decimal("50.00"),
-                "category": "Groceries",
-                "note": "Vegetables",
-                "spent_on": date(2026, 12, 2),
-            },
-        ]
+        summary_data = {
+            "budget_amount": Decimal("500.00"),
+            "total_spent": Decimal("200.00"),
+            "today_spent": Decimal("100.00"),
+            "total_expenses": 3,
+            "categories": [
+                {
+                    "category": "Food & Dining",
+                    "total_amount": Decimal("150.00"),
+                    "total_count": 2,
+                },
+                {
+                    "category": "Groceries",
+                    "total_amount": Decimal("50.00"),
+                    "total_count": 1,
+                },
+            ],
+        }
+        page_data = {
+            "expenses": [],
+            "total_items": 3,
+            "page": 1,
+            "per_page": 20,
+            "total_pages": 1,
+        }
         with self.app.app_context():
             with patch(
-                "services.personal_budget.db.get_personal_expense_data",
-                return_value={
-                    "budget_amount": Decimal("500.00"),
-                    "expenses": expense_rows,
-                },
+                "services.personal_budget.db.get_personal_expense_summary_data",
+                return_value=summary_data,
+            ), patch(
+                "services.personal_budget.db.get_personal_expense_page",
+                return_value=page_data,
             ):
                 dashboard = get_personal_expense_dashboard(
                     7, "2026-12", today=today
@@ -69,37 +72,80 @@ class PersonalBudgetTests(unittest.TestCase):
         self.assertFalse(summary["is_exceeded"])
         self.assertEqual(summary["categories"][0]["category"], "Food & Dining")
         self.assertEqual(summary["categories"][0]["percentage"], Decimal("75.0"))
-        self.assertEqual(len(dashboard["expenses"]), 3)
+        self.assertEqual(summary["categories"][0]["total_count"], 2)
+        self.assertEqual(dashboard["total_items"], 3)
 
     def test_cache_aside_reuses_month_data_until_its_cache_is_invalidated(self):
-        stored_data = {
+        summary_data = {
             "budget_amount": Decimal("100.00"),
+            "total_spent": Decimal("0.00"),
+            "today_spent": Decimal("0.00"),
+            "total_expenses": 0,
+            "categories": [],
+        }
+        page_data = {
             "expenses": [],
+            "total_items": 0,
+            "page": 1,
+            "per_page": 20,
+            "total_pages": 1,
         }
         with self.app.app_context():
             with patch(
-                "services.personal_budget.db.get_personal_expense_data",
-                return_value=stored_data,
-            ) as load_data:
+                "services.personal_budget.db.get_personal_expense_summary_data",
+                return_value=summary_data,
+            ) as load_summary, patch(
+                "services.personal_budget.db.get_personal_expense_page",
+                return_value=page_data,
+            ) as load_page:
                 first = get_personal_expense_dashboard(
                     7, "2026-12", today=date(2026, 12, 10)
                 )
                 second = get_personal_expense_dashboard(
                     7, "2026-12", today=date(2026, 12, 10)
                 )
-                self.assertEqual(load_data.call_count, 1)
+                self.assertEqual(load_summary.call_count, 1)
+                self.assertEqual(load_page.call_count, 1)
                 self.assertEqual(first, second)
 
                 get_personal_expense_dashboard(
                     7, "2027-01", today=date(2026, 12, 10)
                 )
-                self.assertEqual(load_data.call_count, 2)
+                self.assertEqual(load_summary.call_count, 2)
+                self.assertEqual(load_page.call_count, 2)
 
                 invalidate_personal_expense_cache(7, "2026-12")
                 get_personal_expense_dashboard(
                     7, "2026-12", today=date(2026, 12, 10)
                 )
-                self.assertEqual(load_data.call_count, 3)
+                self.assertEqual(load_summary.call_count, 3)
+                self.assertEqual(load_page.call_count, 3)
+
+    def test_expense_pages_have_separate_cache_entries_and_are_invalidated(self):
+        def page_result(user_id, month_year, page, per_page):
+            return {
+                "expenses": [{"id": page}],
+                "total_items": 25,
+                "page": page,
+                "per_page": per_page,
+                "total_pages": 2,
+            }
+
+        with self.app.app_context():
+            with patch(
+                "services.personal_budget.db.get_personal_expense_page",
+                side_effect=page_result,
+            ) as load:
+                first_page = get_personal_expense_page(7, "2026-12", 1)
+                get_personal_expense_page(7, "2026-12", 1)
+                second_page = get_personal_expense_page(7, "2026-12", 2)
+                self.assertEqual(load.call_count, 2)
+                self.assertEqual(first_page["expenses"][0]["id"], 1)
+                self.assertEqual(second_page["expenses"][0]["id"], 2)
+
+                invalidate_personal_expense_cache(7, "2026-12")
+                get_personal_expense_page(7, "2026-12", 1)
+                self.assertEqual(load.call_count, 3)
 
     def test_month_validation_rejects_noncanonical_values(self):
         self.assertEqual(validate_month_year("2026-12"), date(2026, 12, 1))

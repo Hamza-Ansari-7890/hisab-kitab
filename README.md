@@ -1,7 +1,7 @@
 # Hisab Kitab
 
-A mobile-first Flask ledger foundation with MySQL-backed registration, sign-in,
-and a personalized dashboard, plus shared expense groups and split feeds.
+A mobile-first personal finance application built with Flask, MySQL-compatible
+TiDB Cloud, Bootstrap 5, and a Progressive Web App experience.
 
 ## Setup
 
@@ -14,146 +14,103 @@ and a personalized dashboard, plus shared expense groups and split feeds.
    ```
 
 2. Copy `.env.example` to `.env`, set a long random `SECRET_KEY`, and configure
-   the MySQL connection values. For example, generate a key with:
+   the MySQL connection values. Generate a secret with:
 
    ```powershell
    python -c "import secrets; print(secrets.token_hex(32))"
    ```
 
-3. Ensure the configured MySQL user can create the `hisab_kitab` database and
-   initialize its tables:
+3. Initialize the database and start the app:
 
    ```powershell
    python -m flask --app app init-db
-   ```
-
-4. Start the development server:
-
-   ```powershell
    python -m flask --app app run
    ```
 
-Set `SESSION_COOKIE_SECURE=true` when serving the application over HTTPS.
-Registration creates a username from the full name when one is not supplied;
-users can sign in using that username or their email address.
+The public registration flow is disabled. Sign in with the existing owner
+account provisioned in the database; login accepts its username or email and
+password. Set `SESSION_COOKIE_SECURE=true` when serving over HTTPS.
+
+> **Database migration warning:** `init-db` applies `schema.sql`, which drops
+> the legacy group and split ledger tables (`settlements`, `split_shares`,
+> `group_splits`, `group_members`, `expense_groups`, and `groups_table`). Back
+> up any data you need from those tables before running the initializer. User,
+> personal expense, budget, Udhari, and push-subscription data is retained.
+
+## Personal finance features
+
+The private homepage summarizes open Udhari receivables and this month's budget
+and spending, with side-by-side forms for adding an expense and Udhari entry.
+The Personal Expenses (`/expenses`) and Udhari and Paisa Vasooli (`/udhari`)
+pages keep the budget editor, category totals, repayment controls, and logs.
+Expense entries and repayment history are paginated in 20-item slices.
+Expense guard limits, Cash/UPI details, and close-after-repayment behavior are
+preserved.
 
 ## Caching and deployment
 
-The dashboard summary and group detail reads are held in a thread-safe,
-per-process TTL cache (45 seconds by default; set `CACHE_TTL_SECONDS` to
-change it). Successful group, membership, split, settlement, and leave writes
-invalidate the affected group and member dashboard caches. Flask's signed
-session cookie continues to hold only small authentication, CSRF, and UI
-tokens; query results stay on the server.
+Personal expense summaries are cached by user and month, and their entry pages
+by user, month, and page. Udhari summaries, entry pages, and repayment-history
+pages are cached by user and page. Successful writes invalidate affected cache
+keys. The thread-safe in-memory cache is shared across threads in one process,
+not across Gunicorn workers. Use one worker (for example,
+`gunicorn --workers 1 --threads 4 app:app`) for immediate invalidation
+visibility; use a shared cache backend before scaling to multiple workers.
+Flask's signed session cookie contains only authentication and small CSRF/UI
+tokens, never database result sets.
 
-The in-memory cache is shared between threads in one process, not between
-Gunicorn worker processes. Run with one worker (for example,
-`gunicorn --workers 1 --threads 4 app:app`) to ensure write invalidations are
-immediately visible to every request. With multiple workers, each worker has
-an independent cache, so use a shared cache backend before scaling beyond one
-worker.
+## Progressive Web App and health check
 
-## Progressive Web App
+The app includes an installable manifest and service worker. Serve over HTTPS
+(or localhost during development). Only same-origin static assets are cached;
+HTML navigations use the network and show a friendly offline page on network
+failure. Authenticated financial pages and form submissions are not cached as
+offline data.
 
-The app includes an installable PWA manifest and Android/iOS/Desktop install
-guidance. Serve it over HTTPS (or localhost during development). The service
-worker caches only same-origin static assets; all page navigations use the
-network and show a friendly offline page only when the network is unavailable.
-Authenticated pages, financial data, and form submissions are not cached for
-offline use.
-
-## Shared groups
-
-After updating an existing installation, run `python -m flask --app app init-db`
-again to create the group, membership, split, and share tables. The command uses
-`CREATE TABLE IF NOT EXISTS`, so existing user data is preserved. Signed-in users
-can create groups, join with an invite code, and post equal splits in each
-group's member-only ledger feed. The same initializer creates the settlement
-history table. Settle-up balances net split payments against member shares and
-recorded payments; the simplified suggestions match debtors directly with
-creditors, while a settlement can be recorded only up to the current suggested
-amount. All amounts are displayed in INR. Split creators can edit or delete
-their entries. The dashboard totals each user's amounts to pay and receive
-across their groups, and groups are categorized by new/solo, unsettled, and
-settled status. Leaving is allowed only at an exact zero group balance; both
-amounts owed and amounts due to the departing member must be cleared first. The
-last active member cannot leave, so the group and its history remain accessible.
-
-## Personal expenses and monthly budgets
-
-After deploying the personal expense tracker changes, run
-`python -m flask --app app init-db` to create the monthly budget and personal
-expense tables. Signed-in users can open **Personal Expenses** from the main
-navigation or overview, select a month, set an explicit budget, and record or
-delete categorized expenses with routine notes. Monthly budgets never increase
-automatically. Expenses are blocked if they would exceed the saved monthly
-budget or today's calculated safe daily limit (calculated using India Standard
-Time); changing the monthly budget is an explicit user action. The service uses
-the server-side TTL cache for
-month-scoped summary and expense-log reads and invalidates the affected user's
-month after successful writes.
-
-## Udhari and Paisa Vasooli
-
-After deploying the Udhari tracker changes, run
-`python -m flask --app app init-db` to create the Udhari entry and repayment
-tables. Signed-in users can record money given, add cash or UPI repayments, and
-review the complete repayment history. A request closes automatically when it
-is fully repaid; closing an outstanding request is not allowed, so unpaid
-amounts remain visible in active Paisa Vasooli.
-
-The homepage's Paisa Vasooli total combines pairwise group receivables and open
-Udhari balances. Udhari summary, entry history, and the segregated breakdown
-use per-user cache-aside keys. New entries, repayments, and closures invalidate
-those keys and the homepage summary; existing group-write invalidation also
-clears the combined vasooli cache for every affected group member.
+`GET` or `HEAD /healthz` returns a lightweight health response. Add `?db=1` to
+also run a `SELECT 1` database probe. This endpoint is public for platform
+health checks; it does not schedule its own keep-alive requests.
 
 ## Device push notifications
 
-The app sends cheeky web-push alerts for group splits and joins, settlements,
-Udhari entries, blocked budget overruns, and monthly vasooli reminders. Users
-enable notifications separately on each browser/device from the navigation
-menu. On iPhone and iPad, first install Hisab Kitab from Safari using **Share →
-Add to Home Screen**, then enable notifications from the installed app (iOS
-16.4 or newer).
+Users enable web push separately on each browser/device from the navigation
+menu. Alerts cover Udhari entries and repayments, blocked budget overruns, and
+the monthly open-Udhari vasooli reminder. On iPhone and iPad, install from
+Safari using **Share → Add to Home Screen**, then enable push from the installed
+app (iOS/iPadOS 16.4 or newer).
 
 Install dependencies and generate a VAPID key pair locally:
 
 ```powershell
-python -m pip install -r requirements.txt
 python -c "from base64 import urlsafe_b64encode; from cryptography.hazmat.primitives import serialization; from py_vapid import Vapid; key=Vapid(); key.generate_keys(); private=key.private_key.private_numbers().private_value.to_bytes(32, 'big'); public=key.public_key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint); print('VAPID_PRIVATE_KEY='+urlsafe_b64encode(private).decode().rstrip('=')); print('VAPID_PUBLIC_KEY='+urlsafe_b64encode(public).decode().rstrip('='))"
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Set the generated values as `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, and
-`CRON_SECRET` environment variables in Render (and `VAPID_SUBJECT`, such as
-`mailto:admin@example.com`). Keep the private key and cron secret only in
-server environment settings; only the public key is sent to the browser. The
-monthly scheduler should `POST /api/push/monthly-vasooli` with the
-`X-Cron-Key: <CRON_SECRET>` header. Monthly digest claims are stored per user
-and month so retries do not duplicate delivered reminders; failed attempts
-can be retried. Expired push endpoints (`404`/`410`) are removed automatically.
+Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, and
+`CRON_SECRET` in the server environment (including Render). Keep the private
+VAPID key and cron secret out of source control. Configure an external scheduler
+to `POST /api/push/monthly-vasooli` with the `X-Cron-Key` header. The monthly
+digest is idempotent per user and month; expired device endpoints are removed
+automatically.
 
-Run `python -m flask --app app init-db` after deployment. It removes the
-obsolete in-app notification tables and creates the device subscription and
-monthly digest tables without changing group, expense, or Udhari data.
+Run `python -m flask --app app init-db` after deployment to create required
+tables, after reviewing the data-loss warning above.
+
+## Tests
+
+```powershell
+python -m unittest discover -s tests
+```
 
 ## GitHub push checklist
 
-Before pushing, confirm the intended branch and review the staged file list.
-Local `.env` files, virtual environments, bytecode, and temporary files are
-ignored. Never stage credentials or production data.
+Review changes and ensure local secrets are not staged:
 
 ```powershell
 git status
 git diff --check
 git add -A
 git diff --cached --name-only
-# Review the staged file list before committing.
-git commit -m "Add meme notifications and monthly vasooli digest"
+git commit -m "Describe the change"
 git push origin HEAD
 ```
-
-Deployments must set `SECRET_KEY` and the database connection values as
-environment variables. Run the `init-db` command after deploying schema
-changes; it creates missing tables without deleting existing data.

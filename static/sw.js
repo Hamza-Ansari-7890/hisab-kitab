@@ -1,4 +1,4 @@
-const CACHE_NAME = "hisab-kitab-static-v3";
+const CACHE_NAME = "hisab-kitab-static-v5";
 const PRECACHE_URLS = [
   "/offline",
   "/static/manifest.json",

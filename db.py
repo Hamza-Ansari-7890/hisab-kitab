@@ -19,17 +19,6 @@ class User(UserMixin):
         self.password_hash = row["password_hash"]
 
 
-class UnsettledGroupBalanceError(ValueError):
-    def __init__(self, net_balance):
-        self.net_balance = Decimal(net_balance)
-        self.amount = abs(self.net_balance)
-        super().__init__("The member has an unsettled group balance.")
-
-
-class LastGroupMemberError(ValueError):
-    pass
-
-
 def _connection_options(include_database=True):
     options = {
         "host": current_app.config["MYSQL_HOST"],
@@ -141,865 +130,69 @@ def get_user_by_identifier(identifier):
         connection.rollback()
 
 
-def find_duplicate_user(email, phone, username=None):
+def get_personal_expense_summary_data(user_id, month_year, today):
     connection = get_connection()
     try:
         cursor = connection.cursor(dictionary=True)
         cursor.execute(
-            """SELECT email, phone, username FROM users
-               WHERE email = %s OR phone = %s OR username = %s""",
-            (email, phone, username or ""),
+            """SELECT
+                   (SELECT budget_amount FROM monthly_budgets
+                    WHERE user_id = %s AND month_year = %s) AS budget_amount,
+                   COALESCE(SUM(amount), 0.00) AS total_spent,
+                   COALESCE(SUM(CASE WHEN spent_on = %s THEN amount ELSE 0.00 END), 0.00)
+                       AS today_spent,
+                   COUNT(*) AS total_expenses
+               FROM personal_expenses
+               WHERE user_id = %s AND month_year = %s""",
+            (user_id, month_year, today, user_id, month_year),
         )
-        return cursor.fetchall()
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def username_exists(username):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor()
-        cursor.execute("SELECT 1 FROM users WHERE username = %s LIMIT 1", (username,))
-        return cursor.fetchone() is not None
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def create_user(full_name, username, email, phone, password_hash):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor()
+        summary = cursor.fetchone()
         cursor.execute(
-            """INSERT INTO users (full_name, username, email, phone, password_hash)
-               VALUES (%s, %s, %s, %s, %s)""",
-            (full_name, username, email, phone, password_hash),
+            """SELECT category, SUM(amount) AS total_amount, COUNT(*) AS total_count
+               FROM personal_expenses
+               WHERE user_id = %s AND month_year = %s
+               GROUP BY category
+               ORDER BY total_amount DESC, category ASC""",
+            (user_id, month_year),
         )
-        connection.commit()
-        return cursor.lastrowid
-    except Exception:
-        connection.rollback()
-        raise
+        summary["categories"] = cursor.fetchall()
+        return summary
     finally:
         cursor.close()
         connection.rollback()
 
 
-def create_group(name, creator_id, submission_token):
-    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    for attempt in range(5):
-        invite_code = "HK-" + "".join(secrets.choice(alphabet) for _ in range(8))
-        connection = get_connection()
-        try:
-            cursor = connection.cursor(dictionary=True)
-            cursor.execute(
-                """SELECT id, name, invite_code FROM expense_groups
-                   WHERE created_by = %s AND submission_token = %s""",
-                (creator_id, submission_token),
-            )
-            existing_group = cursor.fetchone()
-            if existing_group is not None:
-                existing_group["already_created"] = True
-                return existing_group
+def get_personal_expense_page(user_id, month_year, page, per_page):
+    if page < 1 or per_page < 1:
+        raise ValueError("Page and page size must be positive integers.")
 
-            cursor.execute(
-                """INSERT INTO expense_groups
-                   (name, invite_code, created_by, submission_token)
-                   VALUES (%s, %s, %s, %s)""",
-                (name, invite_code, creator_id, submission_token),
-            )
-            group_id = cursor.lastrowid
-            cursor.execute(
-                "INSERT INTO group_members (group_id, user_id) VALUES (%s, %s)",
-                (group_id, creator_id),
-            )
-            connection.commit()
-            return {
-                "id": group_id,
-                "name": name,
-                "invite_code": invite_code,
-                "already_created": False,
-            }
-        except mysql.connector.IntegrityError as error:
-            connection.rollback()
-            cursor.execute(
-                """SELECT id, name, invite_code FROM expense_groups
-                   WHERE created_by = %s AND submission_token = %s""",
-                (creator_id, submission_token),
-            )
-            existing_group = cursor.fetchone()
-            if existing_group is not None:
-                existing_group["already_created"] = True
-                return existing_group
-            if error.errno != 1062 or attempt == 4:
-                raise
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-            connection.rollback()
-
-    raise RuntimeError("Could not generate a unique group invite code.")
-
-
-def join_group_by_code(invite_code, user_id):
     connection = get_connection()
     try:
         cursor = connection.cursor(dictionary=True)
         cursor.execute(
-            "SELECT id, name FROM expense_groups WHERE invite_code = %s FOR UPDATE",
-            (invite_code,),
-        )
-        group = cursor.fetchone()
-        if group is None:
-            connection.rollback()
-            return None
-
-        cursor.execute(
-            "SELECT 1 FROM group_members WHERE group_id = %s AND user_id = %s",
-            (group["id"], user_id),
-        )
-        if cursor.fetchone():
-            connection.commit()
-            group["already_joined"] = True
-            return group
-
-        cursor.execute(
-            "INSERT INTO group_members (group_id, user_id) VALUES (%s, %s)",
-            (group["id"], user_id),
-        )
-        connection.commit()
-        group["already_joined"] = False
-        return group
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def get_user_group_overview(user_id):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            """SELECT g.id, g.name, g.invite_code, g.created_by, g.created_at,
-                      COUNT(DISTINCT all_members.user_id) AS member_count,
-                      COUNT(DISTINCT splits.id) AS split_count
-               FROM group_members AS mine
-               JOIN expense_groups AS g ON g.id = mine.group_id
-               JOIN group_members AS all_members ON all_members.group_id = g.id
-               LEFT JOIN group_splits AS splits ON splits.group_id = g.id
-               WHERE mine.user_id = %s
-               GROUP BY g.id, g.name, g.invite_code, g.created_by, g.created_at
-               ORDER BY g.created_at DESC, g.id DESC""",
-            (user_id,),
-        )
-        groups = cursor.fetchall()
-
-        cursor.execute(
-            """SELECT ledger.group_id, ledger.user_id, ledger.amount,
-                      member.full_name
-               FROM (
-                   SELECT group_id, created_by AS user_id, total_amount AS amount
-                   FROM group_splits
-                   UNION ALL
-                   SELECT splits.group_id, shares.user_id, -shares.share_amount AS amount
-                   FROM split_shares AS shares
-                   JOIN group_splits AS splits ON splits.id = shares.split_id
-                   UNION ALL
-                   SELECT group_id, payer_id AS user_id, amount
-                   FROM settlements
-                   UNION ALL
-                   SELECT group_id, payee_id AS user_id, -amount
-                   FROM settlements
-               ) AS ledger
-               JOIN group_members AS mine
-                 ON mine.group_id = ledger.group_id AND mine.user_id = %s
-               JOIN users AS member ON member.id = ledger.user_id""",
-            (user_id,),
-        )
-
-        balances_by_group = {}
-        names_by_group = {}
-        total_pay = Decimal("0.00")
-        total_receive = Decimal("0.00")
-        for row in cursor.fetchall():
-            group_id = row["group_id"]
-            member_id = row["user_id"]
-            member_balances = balances_by_group.setdefault(group_id, {})
-            member_balances[member_id] = member_balances.get(
-                member_id, Decimal("0.00")
-            ) + Decimal(row["amount"])
-            names_by_group.setdefault(group_id, {})[member_id] = row["full_name"]
-
-        group_vasooli_items = []
-        from services.settlement_math import simplify_balances
-
-        for group in groups:
-            group_id = group["id"]
-            member_balances = balances_by_group.get(group_id, {})
-            group["user_net_balance"] = member_balances.get(user_id, Decimal("0.00"))
-            group["unsettled_member_count"] = sum(
-                balance != 0 for balance in member_balances.values()
-            )
-            group["is_unsettled"] = group["unsettled_member_count"] > 0
-            group["ledger_status"] = (
-                "unsettled" if group["is_unsettled"] else "settled"
-            )
-            group["is_new_group"] = (
-                group["member_count"] == 1 or group["split_count"] == 0
-            )
-            group["to_receive"] = []
-            for transfer in simplify_balances(member_balances):
-                if transfer["payee_id"] != user_id:
-                    continue
-                item = {
-                    "group_id": group_id,
-                    "group_name": group["name"],
-                    "borrower_id": transfer["payer_id"],
-                    "borrower_name": names_by_group[group_id][transfer["payer_id"]],
-                    "amount": transfer["amount"],
-                }
-                group["to_receive"].append(item)
-                group_vasooli_items.append(item)
-            if group["user_net_balance"] < 0:
-                total_pay += abs(group["user_net_balance"])
-            elif group["user_net_balance"] > 0:
-                total_receive += group["user_net_balance"]
-
-        return {
-            "groups": groups,
-            "total_pay": total_pay,
-            "total_receive": total_receive,
-            "group_vasooli_items": group_vasooli_items,
-        }
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def get_user_groups(user_id):
-    return get_user_group_overview(user_id)["groups"]
-
-
-def get_group_for_member(group_id, user_id):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            """SELECT g.id, g.name, g.invite_code, g.created_by, g.created_at,
-                      creator.full_name AS creator_name
-               FROM expense_groups AS g
-               JOIN users AS creator ON creator.id = g.created_by
-               JOIN group_members AS membership ON membership.group_id = g.id
-               WHERE g.id = %s AND membership.user_id = %s""",
-            (group_id, user_id),
-        )
-        return cursor.fetchone()
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def get_group_members(group_id):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            """SELECT u.id, u.full_name, u.username, gm.joined_at
-               FROM group_members AS gm
-               JOIN users AS u ON u.id = gm.user_id
-               WHERE gm.group_id = %s
-               ORDER BY gm.joined_at, u.full_name""",
-            (group_id,),
-        )
-        return cursor.fetchall()
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def get_group_feed(group_id):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            """SELECT s.id, s.title, s.total_amount, s.split_type, s.created_at,
-                      s.created_by, creator.full_name AS creator_name
-               FROM group_splits AS s
-               JOIN users AS creator ON creator.id = s.created_by
-               WHERE s.group_id = %s
-               ORDER BY s.created_at DESC, s.id DESC""",
-            (group_id,),
-        )
-        splits = cursor.fetchall()
-        if not splits:
-            return []
-
-        split_ids = [split["id"] for split in splits]
-        placeholders = ", ".join(["%s"] * len(split_ids))
-        cursor.execute(
-            """SELECT shares.split_id, shares.user_id, shares.share_amount,
-                      member.full_name
-               FROM split_shares AS shares
-               JOIN users AS member ON member.id = shares.user_id
-               WHERE shares.split_id IN ({}) ORDER BY member.full_name""".format(placeholders),
-            tuple(split_ids),
-        )
-        shares_by_split = {}
-        for share in cursor.fetchall():
-            shares_by_split.setdefault(share["split_id"], []).append(share)
-        for split in splits:
-            split["shares"] = shares_by_split.get(split["id"], [])
-        return splits
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def get_group_page_data(group_id, requesting_user_id):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            """SELECT g.id AS group_id, g.name, g.invite_code, g.created_by,
-                      g.created_at, creator.full_name AS creator_name,
-                      member.id AS member_id, member.full_name AS member_name,
-                      member.username AS member_username, membership.joined_at
-               FROM expense_groups AS g
-               JOIN users AS creator ON creator.id = g.created_by
-               JOIN group_members AS requester
-                 ON requester.group_id = g.id AND requester.user_id = %s
-               LEFT JOIN group_members AS membership ON membership.group_id = g.id
-               LEFT JOIN users AS member ON member.id = membership.user_id
-               WHERE g.id = %s
-               ORDER BY membership.joined_at, member.full_name""",
-            (requesting_user_id, group_id),
-        )
-        group_rows = cursor.fetchall()
-        if not group_rows:
-            return None
-
-        first_row = group_rows[0]
-        group = {
-            "id": first_row["group_id"],
-            "name": first_row["name"],
-            "invite_code": first_row["invite_code"],
-            "created_by": first_row["created_by"],
-            "created_at": first_row["created_at"],
-            "creator_name": first_row["creator_name"],
-        }
-        members = [
-            {
-                "id": row["member_id"],
-                "full_name": row["member_name"],
-                "username": row["member_username"],
-                "joined_at": row["joined_at"],
-            }
-            for row in group_rows
-            if row["member_id"] is not None
-        ]
-
-        cursor.execute(
-            """SELECT split.id, split.title, split.total_amount, split.split_type,
-                      split.created_at, split.created_by,
-                      creator.full_name AS creator_name,
-                      share.user_id AS share_user_id,
-                      share.share_amount,
-                      share_user.full_name AS share_user_name
-               FROM group_splits AS split
-               JOIN users AS creator ON creator.id = split.created_by
-               LEFT JOIN split_shares AS share ON share.split_id = split.id
-               LEFT JOIN users AS share_user ON share_user.id = share.user_id
-               WHERE split.group_id = %s
-               ORDER BY split.created_at DESC, split.id DESC, share_user.full_name""",
-            (group_id,),
-        )
-        splits_by_id = {}
-        for row in cursor.fetchall():
-            split = splits_by_id.get(row["id"])
-            if split is None:
-                split = {
-                    "id": row["id"],
-                    "title": row["title"],
-                    "total_amount": row["total_amount"],
-                    "split_type": row["split_type"],
-                    "created_at": row["created_at"],
-                    "created_by": row["created_by"],
-                    "creator_name": row["creator_name"],
-                    "shares": [],
-                }
-                splits_by_id[row["id"]] = split
-            if row["share_user_id"] is not None:
-                split["shares"].append(
-                    {
-                        "user_id": row["share_user_id"],
-                        "share_amount": row["share_amount"],
-                        "full_name": row["share_user_name"],
-                    }
-                )
-        splits = list(splits_by_id.values())
-
-        cursor.execute(
-            """SELECT settlement.id, settlement.payer_id, settlement.payee_id,
-                      settlement.amount, settlement.note, settlement.settled_at,
-                      payer.full_name AS payer_name, payee.full_name AS payee_name
-               FROM settlements AS settlement
-               JOIN users AS payer ON payer.id = settlement.payer_id
-               JOIN users AS payee ON payee.id = settlement.payee_id
-               WHERE settlement.group_id = %s
-               ORDER BY settlement.settled_at DESC, settlement.id DESC""",
-            (group_id,),
-        )
-        settlements = cursor.fetchall()
-        return {
-            "group": group,
-            "members": members,
-            "splits": splits,
-            "settlements": settlements,
-        }
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def get_group_settlement_data(group_id, requesting_user_id):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            "SELECT 1 FROM group_members WHERE group_id = %s AND user_id = %s",
-            (group_id, requesting_user_id),
-        )
-        if cursor.fetchone() is None:
-            connection.rollback()
-            return None
-
-        cursor.execute(
-            """SELECT participants.user_id AS id, u.full_name,
-                      active_member.user_id IS NOT NULL AS is_member
-               FROM (
-                   SELECT user_id FROM group_members WHERE group_id = %s
-                   UNION
-                   SELECT created_by AS user_id FROM group_splits WHERE group_id = %s
-                   UNION
-                   SELECT shares.user_id FROM split_shares AS shares
-                   JOIN group_splits AS splits ON splits.id = shares.split_id
-                   WHERE splits.group_id = %s
-                   UNION
-                   SELECT payer_id AS user_id FROM settlements WHERE group_id = %s
-                   UNION
-                   SELECT payee_id AS user_id FROM settlements WHERE group_id = %s
-               ) AS participants
-               JOIN users AS u ON u.id = participants.user_id
-               LEFT JOIN group_members AS active_member
-                 ON active_member.group_id = %s
-                AND active_member.user_id = participants.user_id
-               ORDER BY u.full_name, u.id""",
-            (group_id, group_id, group_id, group_id, group_id, group_id),
-        )
-        members = cursor.fetchall()
-
-        cursor.execute(
-            """SELECT movement.user_id, SUM(movement.amount) AS total_paid
-               FROM (
-                   SELECT created_by AS user_id, total_amount AS amount
-                   FROM group_splits WHERE group_id = %s
-                   UNION ALL
-                   SELECT payer_id AS user_id, amount
-                   FROM settlements WHERE group_id = %s
-               ) AS movement
-               GROUP BY movement.user_id""",
-            (group_id, group_id),
-        )
-        paid = {row["user_id"]: row["total_paid"] for row in cursor.fetchall()}
-
-        cursor.execute(
-            """SELECT movement.user_id, SUM(movement.amount) AS total_share
-               FROM (
-                   SELECT shares.user_id, shares.share_amount AS amount
-                   FROM split_shares AS shares
-                   JOIN group_splits AS splits ON splits.id = shares.split_id
-                   WHERE splits.group_id = %s
-                   UNION ALL
-                   SELECT payee_id AS user_id, amount
-                   FROM settlements WHERE group_id = %s
-               ) AS movement
-               GROUP BY movement.user_id""",
-            (group_id, group_id),
-        )
-        owed = {row["user_id"]: row["total_share"] for row in cursor.fetchall()}
-
-        cursor.execute(
-            """SELECT COUNT(*) AS split_count,
-                      COALESCE(SUM(total_amount), 0.00) AS total_spend
-               FROM group_splits WHERE group_id = %s""",
-            (group_id,),
-        )
-        activity = cursor.fetchone()
-
-        cursor.execute(
-            """SELECT settlement.id, settlement.payer_id, settlement.payee_id,
-                      settlement.amount, settlement.note, settlement.settled_at,
-                      payer.full_name AS payer_name, payee.full_name AS payee_name
-               FROM settlements AS settlement
-               JOIN users AS payer ON payer.id = settlement.payer_id
-               JOIN users AS payee ON payee.id = settlement.payee_id
-               WHERE settlement.group_id = %s
-               ORDER BY settlement.settled_at DESC, settlement.id DESC
-               LIMIT 10""",
-            (group_id,),
-        )
-        recent_settlements = cursor.fetchall()
-        return {
-            "members": members,
-            "paid": paid,
-            "owed": owed,
-            "total_splits": activity["split_count"],
-            "total_spend": activity["total_spend"],
-            "recent_settlements": recent_settlements,
-        }
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def create_group_split(group_id, creator_id, title, total_amount, shares):
-    share_user_ids = [user_id for user_id, _ in shares]
-    if not share_user_ids or len(share_user_ids) != len(set(share_user_ids)):
-        raise ValueError("A split needs one or more distinct group members.")
-    if sum((amount for _, amount in shares), Decimal("0.00")) != total_amount:
-        raise ValueError("Split shares must add up to the total amount.")
-
-    connection = get_connection()
-    try:
-        cursor = connection.cursor()
-        cursor.execute(
-            "SELECT id FROM expense_groups WHERE id = %s FOR UPDATE",
-            (group_id,),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("The group no longer exists.")
-
-        cursor.execute(
-            "SELECT 1 FROM group_members WHERE group_id = %s AND user_id = %s",
-            (group_id, creator_id),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("Only group members can create a split.")
-
-        placeholders = ", ".join(["%s"] * len(share_user_ids))
-        cursor.execute(
-            """SELECT user_id FROM group_members
-               WHERE group_id = %s AND user_id IN ({})""".format(placeholders),
-            (group_id, *share_user_ids),
-        )
-        valid_user_ids = {row[0] for row in cursor.fetchall()}
-        if valid_user_ids != set(share_user_ids):
-            raise ValueError("Choose only members of this group.")
-
-        cursor.execute(
-            """INSERT INTO group_splits (group_id, created_by, title, total_amount)
-               VALUES (%s, %s, %s, %s)""",
-            (group_id, creator_id, title, total_amount),
-        )
-        split_id = cursor.lastrowid
-        cursor.executemany(
-            """INSERT INTO split_shares (split_id, user_id, share_amount)
-               VALUES (%s, %s, %s)""",
-            [(split_id, user_id, amount) for user_id, amount in shares],
-        )
-        connection.commit()
-        return split_id
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def update_group_split(group_id, split_id, creator_id, title, total_amount, shares):
-    share_user_ids = [user_id for user_id, _ in shares]
-    if not share_user_ids or len(share_user_ids) != len(set(share_user_ids)):
-        raise ValueError("A split needs one or more distinct group members.")
-    if sum((amount for _, amount in shares), Decimal("0.00")) != total_amount:
-        raise ValueError("Split shares must add up to the total amount.")
-
-    connection = get_connection()
-    try:
-        cursor = connection.cursor()
-        cursor.execute(
-            "SELECT id FROM expense_groups WHERE id = %s FOR UPDATE",
-            (group_id,),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("The group is unavailable.")
-
-        cursor.execute(
-            """SELECT created_by FROM group_splits
-               WHERE id = %s AND group_id = %s FOR UPDATE""",
-            (split_id, group_id),
-        )
-        split = cursor.fetchone()
-        if split is None:
-            raise LookupError("The split is unavailable.")
-        if split[0] != creator_id:
-            raise PermissionError("Only the split creator can edit it.")
-
-        cursor.execute(
-            "SELECT 1 FROM group_members WHERE group_id = %s AND user_id = %s",
-            (group_id, creator_id),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("Only current group members can edit splits.")
-
-        placeholders = ", ".join(["%s"] * len(share_user_ids))
-        cursor.execute(
-            """SELECT user_id FROM group_members
-               WHERE group_id = %s AND user_id IN ({})""".format(placeholders),
-            (group_id, *share_user_ids),
-        )
-        valid_user_ids = {row[0] for row in cursor.fetchall()}
-        if valid_user_ids != set(share_user_ids):
-            raise ValueError("Choose only current members of this group.")
-
-        cursor.execute(
-            """UPDATE group_splits SET title = %s, total_amount = %s
-               WHERE id = %s AND group_id = %s AND created_by = %s""",
-            (title, total_amount, split_id, group_id, creator_id),
-        )
-        cursor.execute("DELETE FROM split_shares WHERE split_id = %s", (split_id,))
-        cursor.executemany(
-            """INSERT INTO split_shares (split_id, user_id, share_amount)
-               VALUES (%s, %s, %s)""",
-            [(split_id, user_id, amount) for user_id, amount in shares],
-        )
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def delete_group_split(group_id, split_id, creator_id):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor()
-        cursor.execute(
-            "SELECT id FROM expense_groups WHERE id = %s FOR UPDATE",
-            (group_id,),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("The group is unavailable.")
-
-        cursor.execute(
-            """SELECT created_by, title, total_amount FROM group_splits
-               WHERE id = %s AND group_id = %s FOR UPDATE""",
-            (split_id, group_id),
-        )
-        split = cursor.fetchone()
-        if split is None:
-            raise LookupError("The split is unavailable.")
-        if split[0] != creator_id:
-            raise PermissionError("Only the split creator can delete it.")
-
-        cursor.execute(
-            "SELECT 1 FROM group_members WHERE group_id = %s AND user_id = %s",
-            (group_id, creator_id),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("Only current group members can delete splits.")
-
-        cursor.execute(
-            "DELETE FROM group_splits WHERE id = %s AND group_id = %s",
-            (split_id, group_id),
-        )
-        connection.commit()
-        return {"title": split[1], "total_amount": split[2]}
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def record_group_settlement(group_id, payer_id, payee_id, amount, note):
-    if payer_id == payee_id:
-        raise ValueError("You cannot settle up with yourself.")
-    if amount <= 0 or amount > Decimal("99999999.99"):
-        raise ValueError("Settlement amount must be positive and within the supported limit.")
-    if amount.quantize(Decimal("0.01")) != amount:
-        raise ValueError("Settlement amount can have at most two decimal places.")
-    if note is not None and len(note) > 180:
-        raise ValueError("Settlement notes must be 180 characters or fewer.")
-
-    connection = get_connection()
-    try:
-        cursor = connection.cursor()
-        cursor.execute(
-            "SELECT id FROM expense_groups WHERE id = %s FOR UPDATE",
-            (group_id,),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("The group is unavailable.")
-
-        cursor.execute(
-            """SELECT 1 FROM group_members
-               WHERE group_id = %s AND user_id = %s FOR UPDATE""",
-            (group_id, payer_id),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("The payer must be a current group member.")
-
-        cursor.execute(
-            """SELECT ledger.user_id, SUM(ledger.change_amount) AS net_balance
-               FROM (
-                   SELECT created_by AS user_id, total_amount AS change_amount
-                   FROM group_splits WHERE group_id = %s
-                   UNION ALL
-                   SELECT shares.user_id, -shares.share_amount AS change_amount
-                   FROM split_shares AS shares
-                   JOIN group_splits AS splits ON splits.id = shares.split_id
-                   WHERE splits.group_id = %s
-                   UNION ALL
-                   SELECT payer_id AS user_id, amount AS change_amount
-                   FROM settlements WHERE group_id = %s
-                   UNION ALL
-                   SELECT payee_id AS user_id, -amount AS change_amount
-                   FROM settlements WHERE group_id = %s
-               ) AS ledger
-               GROUP BY ledger.user_id""",
-            (group_id, group_id, group_id, group_id),
-        )
-        balances = {row[0]: row[1] for row in cursor.fetchall()}
-
-        from services.settlement_math import simplify_balances
-
-        allowed_amount = next(
-            (
-                transfer["amount"]
-                for transfer in simplify_balances(balances)
-                if transfer["payer_id"] == payer_id and transfer["payee_id"] == payee_id
-            ),
-            Decimal("0.00"),
-        )
-        if amount > allowed_amount:
-            raise ValueError("The amount exceeds the current suggested settlement for this person.")
-
-        cursor.execute(
-            """INSERT INTO settlements (group_id, payer_id, payee_id, amount, note)
-               VALUES (%s, %s, %s, %s, %s)""",
-            (group_id, payer_id, payee_id, amount, note),
-        )
-        connection.commit()
-        return cursor.lastrowid
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def leave_group_if_settled(group_id, user_id):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor()
-        cursor.execute(
-            "SELECT id FROM expense_groups WHERE id = %s FOR UPDATE",
-            (group_id,),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("The group is unavailable.")
-
-        cursor.execute(
-            "SELECT 1 FROM group_members WHERE group_id = %s AND user_id = %s FOR UPDATE",
-            (group_id, user_id),
-        )
-        if cursor.fetchone() is None:
-            raise PermissionError("You are not a member of this group.")
-
-        cursor.execute(
-            """SELECT COALESCE(SUM(movement.amount), 0.00)
-               FROM (
-                   SELECT total_amount AS amount
-                   FROM group_splits WHERE group_id = %s AND created_by = %s
-                   UNION ALL
-                   SELECT -shares.share_amount AS amount
-                   FROM split_shares AS shares
-                   JOIN group_splits AS splits ON splits.id = shares.split_id
-                   WHERE splits.group_id = %s AND shares.user_id = %s
-                   UNION ALL
-                   SELECT amount FROM settlements
-                   WHERE group_id = %s AND payer_id = %s
-                   UNION ALL
-                   SELECT -amount FROM settlements
-                   WHERE group_id = %s AND payee_id = %s
-               ) AS movement""",
-            (
-                group_id,
-                user_id,
-                group_id,
-                user_id,
-                group_id,
-                user_id,
-                group_id,
-                user_id,
-            ),
-        )
-        net_balance = cursor.fetchone()[0]
-        if net_balance != 0:
-            raise UnsettledGroupBalanceError(net_balance)
-
-        cursor.execute(
-            "SELECT COUNT(*) FROM group_members WHERE group_id = %s",
-            (group_id,),
-        )
-        if cursor.fetchone()[0] <= 1:
-            raise LastGroupMemberError("The last group member cannot leave.")
-
-        cursor.execute(
-            "DELETE FROM group_members WHERE group_id = %s AND user_id = %s",
-            (group_id, user_id),
-        )
-        connection.commit()
-        return net_balance
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        cursor.close()
-        connection.rollback()
-
-
-def get_personal_expense_data(user_id, month_year):
-    connection = get_connection()
-    try:
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            """SELECT budget_amount FROM monthly_budgets
+            """SELECT COUNT(*) AS total_items
+               FROM personal_expenses
                WHERE user_id = %s AND month_year = %s""",
             (user_id, month_year),
         )
-        budget = cursor.fetchone()
+        total_items = int(cursor.fetchone()["total_items"])
+        total_pages = max(1, (total_items + per_page - 1) // per_page)
+        page = min(page, total_pages)
+        offset = (page - 1) * per_page
         cursor.execute(
             """SELECT id, amount, category, note, spent_on, month_year, created_at
                FROM personal_expenses
                WHERE user_id = %s AND month_year = %s
-               ORDER BY spent_on DESC, created_at DESC, id DESC""",
-            (user_id, month_year),
+               ORDER BY spent_on DESC, created_at DESC, id DESC
+               LIMIT %s OFFSET %s""",
+            (user_id, month_year, per_page, offset),
         )
         return {
-            "budget_amount": budget["budget_amount"] if budget else None,
             "expenses": cursor.fetchall(),
+            "total_items": total_items,
+            "page": page,
+            "per_page": per_page,
+            "total_pages": total_pages,
         }
     finally:
         cursor.close()
@@ -1135,37 +328,141 @@ def delete_personal_expense(user_id, expense_id):
         connection.rollback()
 
 
-def get_udhari_data(lender_id):
+def get_udhari_summary_data(lender_id):
     connection = get_connection()
     try:
         cursor = connection.cursor(dictionary=True)
         cursor.execute(
-            """SELECT id, lender_id, borrower_name, borrower_phone, amount,
-                      payment_mode, upi_app, description, given_on, status,
-                      closed_at, created_at
+            """SELECT
+                   COALESCE(SUM(entry.amount), 0.00) AS total_given,
+                   COALESCE(SUM(COALESCE(repayment.total_repaid, 0.00)), 0.00)
+                       AS total_repaid,
+                   COALESCE(SUM(
+                       CASE WHEN entry.status = 'OPEN'
+                            THEN GREATEST(
+                                entry.amount - COALESCE(repayment.total_repaid, 0.00),
+                                0.00
+                            )
+                            ELSE 0.00 END
+                   ), 0.00) AS udhari_vasooli_total,
+                   COALESCE(SUM(CASE WHEN entry.status = 'OPEN' THEN 1 ELSE 0 END), 0)
+                       AS open_count,
+                   COALESCE(SUM(CASE WHEN entry.status = 'CLOSED' THEN 1 ELSE 0 END), 0)
+                       AS closed_count
+               FROM udhari_entries AS entry
+               LEFT JOIN (
+                   SELECT udhari_id, SUM(paid_amount) AS total_repaid
+                   FROM udhari_settlements
+                   WHERE lender_id = %s
+                   GROUP BY udhari_id
+               ) AS repayment ON repayment.udhari_id = entry.id
+               WHERE entry.lender_id = %s""",
+            (lender_id, lender_id),
+        )
+        return cursor.fetchone()
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def get_udhari_entries_page(lender_id, status, page, per_page):
+    if status not in ("OPEN", "CLOSED") or page < 1 or per_page < 1:
+        raise ValueError("Invalid Udhari page request.")
+
+    connection = get_connection()
+    try:
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT COUNT(*) AS total_items
                FROM udhari_entries
-               WHERE lender_id = %s
-               ORDER BY given_on DESC, created_at DESC, id DESC""",
-            (lender_id,),
+               WHERE lender_id = %s AND status = %s""",
+            (lender_id, status),
+        )
+        total_items = int(cursor.fetchone()["total_items"])
+        total_pages = max(1, (total_items + per_page - 1) // per_page)
+        page = min(page, total_pages)
+        offset = (page - 1) * per_page
+        cursor.execute(
+            """SELECT entry.id, entry.lender_id, entry.borrower_name,
+                      entry.borrower_phone, entry.amount, entry.payment_mode,
+                      entry.upi_app, entry.description, entry.given_on,
+                      entry.status, entry.closed_at, entry.created_at
+               FROM udhari_entries AS entry
+               WHERE entry.lender_id = %s AND entry.status = %s
+               ORDER BY entry.given_on DESC, entry.created_at DESC, entry.id DESC
+               LIMIT %s OFFSET %s""",
+            (lender_id, status, per_page, offset),
         )
         entries = cursor.fetchall()
+        if entries:
+            entry_ids = [entry["id"] for entry in entries]
+            placeholders = ", ".join(["%s"] * len(entry_ids))
+            cursor.execute(
+                """SELECT udhari_id, SUM(paid_amount) AS total_repaid
+                   FROM udhari_settlements
+                   WHERE lender_id = %s AND udhari_id IN ({})
+                   GROUP BY udhari_id""".format(placeholders),
+                (lender_id, *entry_ids),
+            )
+            repayments_by_entry = {
+                row["udhari_id"]: row["total_repaid"]
+                for row in cursor.fetchall()
+            }
+            for entry in entries:
+                entry["total_repaid"] = repayments_by_entry.get(
+                    entry["id"], Decimal("0.00")
+                )
+        return {
+            "entries": entries,
+            "total_items": total_items,
+            "page": page,
+            "per_page": per_page,
+            "total_pages": total_pages,
+        }
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def get_udhari_settlements_page(lender_id, page, per_page):
+    if page < 1 or per_page < 1:
+        raise ValueError("Page and page size must be positive integers.")
+
+    connection = get_connection()
+    try:
+        cursor = connection.cursor(dictionary=True)
         cursor.execute(
-            """SELECT id, udhari_id, paid_amount, payment_mode, upi_app,
-                      note, settled_on, created_at
+            """SELECT COUNT(*) AS total_items
                FROM udhari_settlements
-               WHERE lender_id = %s
-               ORDER BY settled_on DESC, created_at DESC, id DESC""",
+               WHERE lender_id = %s""",
             (lender_id,),
         )
-        settlements = cursor.fetchall()
-        settlements_by_entry = {}
-        for settlement in settlements:
-            settlements_by_entry.setdefault(settlement["udhari_id"], []).append(
-                settlement
-            )
-        for entry in entries:
-            entry["settlements"] = settlements_by_entry.get(entry["id"], [])
-        return entries
+        total_items = int(cursor.fetchone()["total_items"])
+        total_pages = max(1, (total_items + per_page - 1) // per_page)
+        page = min(page, total_pages)
+        offset = (page - 1) * per_page
+        cursor.execute(
+            """SELECT repayment.id, repayment.udhari_id,
+                      entry.borrower_name, repayment.paid_amount,
+                      repayment.payment_mode, repayment.upi_app,
+                      repayment.note, repayment.settled_on, repayment.created_at
+               FROM udhari_settlements AS repayment
+               JOIN udhari_entries AS entry
+                 ON entry.id = repayment.udhari_id
+                AND entry.lender_id = repayment.lender_id
+               WHERE repayment.lender_id = %s
+               ORDER BY repayment.settled_on DESC,
+                        repayment.created_at DESC, repayment.id DESC
+               LIMIT %s OFFSET %s""",
+            (lender_id, per_page, offset),
+        )
+        return {
+            "settlements": cursor.fetchall(),
+            "total_items": total_items,
+            "page": page,
+            "per_page": per_page,
+            "total_pages": total_pages,
+        }
     finally:
         cursor.close()
         connection.rollback()
@@ -1511,6 +808,34 @@ def finish_push_monthly_digest(user_id, month_year, succeeded):
         connection.rollback()
 
 
+def _ensure_pagination_indexes(cursor):
+    indexes = (
+        (
+            "udhari_settlements",
+            "idx_udhari_settlements_lender_history",
+            "lender_id, settled_on, created_at, id",
+        ),
+    )
+    for table_name, index_name, columns in indexes:
+        cursor.execute(
+            """SELECT COUNT(*) FROM information_schema.statistics
+               WHERE table_schema = DATABASE()
+                 AND table_name = %s AND index_name = %s""",
+            (table_name, index_name),
+        )
+        index_count = cursor.fetchone()
+        if index_count is None:
+            raise RuntimeError(
+                "Could not verify the {} pagination index.".format(index_name)
+            )
+        if int(index_count[0]) == 0:
+            cursor.execute(
+                "ALTER TABLE `{}` ADD INDEX `{}` ({})".format(
+                    table_name, index_name, columns
+                )
+            )
+
+
 def initialize_database():
     schema_path = Path(__file__).resolve().parent / "schema.sql"
     schema = schema_path.read_text(encoding="utf-8")
@@ -1520,7 +845,7 @@ def initialize_database():
         for statement in schema.split(";"):
             if statement.strip():
                 cursor.execute(statement)
-        _ensure_schema_migrations(cursor)
+        _ensure_pagination_indexes(cursor)
         connection.commit()
     except Exception:
         connection.rollback()
@@ -1528,49 +853,3 @@ def initialize_database():
     finally:
         cursor.close()
         connection.close()
-
-
-def _ensure_schema_migrations(cursor):
-    cursor.execute("SELECT DATABASE()")
-    database_name = cursor.fetchone()[0]
-
-    cursor.execute(
-        """SELECT 1 FROM information_schema.columns
-           WHERE table_schema = %s AND table_name = %s AND column_name = %s
-           LIMIT 1""",
-        (database_name, "expense_groups", "submission_token"),
-    )
-    if cursor.fetchone() is None:
-        cursor.execute(
-            "ALTER TABLE expense_groups ADD COLUMN submission_token CHAR(43) NULL"
-        )
-
-    indexes = (
-        ("group_members", "idx_group_members_group_id", "group_id"),
-        ("group_members", "idx_group_members_user_id", "user_id"),
-        ("group_splits", "idx_group_splits_group_id", "group_id"),
-        ("split_shares", "idx_split_shares_split_id", "split_id"),
-        ("split_shares", "idx_split_shares_user_id", "user_id"),
-        ("settlements", "idx_settlements_group_id", "group_id"),
-        (
-            "expense_groups",
-            "uq_expense_groups_creator_token",
-            "created_by, submission_token",
-        ),
-    )
-    for table_name, index_name, columns in indexes:
-        cursor.execute(
-            """SELECT 1 FROM information_schema.statistics
-               WHERE table_schema = %s AND table_name = %s AND index_name = %s
-               LIMIT 1""",
-            (database_name, table_name, index_name),
-        )
-        if cursor.fetchone() is None:
-            cursor.execute(
-                "ALTER TABLE {} ADD {}INDEX {} ({})".format(
-                    table_name,
-                    "UNIQUE " if index_name.startswith("uq_") else "",
-                    index_name,
-                    columns,
-                )
-            )

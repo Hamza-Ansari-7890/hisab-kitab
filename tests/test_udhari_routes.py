@@ -58,12 +58,36 @@ def _dashboard():
                 ],
             }
         ],
-        "breakdown": {
-            "group_vasooli_total": Decimal("40.00"),
-            "group_items": [],
-            "udhari_vasooli_total": Decimal("75.00"),
-            "udhari_items": [],
-            "combined_vasooli_total": Decimal("115.00"),
+        "entries_pagination": {
+            "page": 1,
+            "per_page": 20,
+            "total_items": 1,
+            "total_pages": 1,
+            "has_previous": False,
+            "has_next": False,
+            "previous_page": 0,
+            "next_page": 2,
+        },
+        "settlements": [
+            {
+                "id": 41,
+                "borrower_name": "Amina",
+                "paid_amount": Decimal("25.00"),
+                "payment_mode": "UPI",
+                "payment_label": "Google Pay",
+                "note": "First part",
+                "settled_on": date(2026, 12, 10),
+            }
+        ],
+        "repayment_pagination": {
+            "page": 1,
+            "per_page": 20,
+            "total_items": 1,
+            "total_pages": 1,
+            "has_previous": False,
+            "has_next": False,
+            "previous_page": 0,
+            "next_page": 2,
         },
     }
 
@@ -98,6 +122,38 @@ class UdhariRouteTests(unittest.TestCase):
         self.assertIn(b"School books", response.data)
         self.assertIn(b"Google Pay", response.data)
         self.assertIn(b"75.00", response.data)
+        self.assertIn(b"Add new Udhari on the overview", response.data)
+        self.assertNotIn(b'action="/udhari/add"', response.data)
+        response.close()
+
+    def test_tracker_passes_both_requested_pages_to_dashboard(self):
+        dashboard = _dashboard()
+        dashboard["entries_pagination"].update(
+            page=2, total_items=25, total_pages=2, has_previous=True
+        )
+        dashboard["repayment_pagination"].update(
+            page=3, total_items=45, total_pages=3, has_previous=True
+        )
+        with self._logged_in():
+            with patch.object(
+                udhari_routes,
+                "get_udhari_dashboard",
+                return_value=dashboard,
+            ) as load:
+                response = self.client.get(
+                    "/udhari?status=CLOSED&page=2&settlements_page=3"
+                )
+        self.assertEqual(response.status_code, 200)
+        load.assert_called_once_with(
+            7,
+            status="CLOSED",
+            page=2,
+            per_page=20,
+            settlements_page=3,
+            settlements_per_page=20,
+        )
+        self.assertIn(b"Page 2 of 2", response.data)
+        self.assertIn(b"Page 3 of 3", response.data)
         response.close()
 
     def test_add_and_partial_settlement_invalidate_user_cache(self):
@@ -108,7 +164,7 @@ class UdhariRouteTests(unittest.TestCase):
                 udhari_routes, "invalidate_udhari_cache"
             ) as invalidate, patch.object(
                 udhari_routes, "push_event_notifications"
-            ):
+            ) as notify:
                 response = self.client.post(
                     "/udhari/add",
                     data={
@@ -121,9 +177,11 @@ class UdhariRouteTests(unittest.TestCase):
                         "upi_app": "Other UPI",
                         "custom_upi_app": "My Bank",
                         "description": "  Books  ",
+                        "return_to": "home",
                     },
                 )
                 self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.headers["Location"], "/")
                 add_entry.assert_called_once_with(
                     7,
                     "Amina",
@@ -135,6 +193,7 @@ class UdhariRouteTests(unittest.TestCase):
                     date(2026, 12, 14),
                 )
                 invalidate.assert_called_once_with(7)
+                self.assertEqual(notify.call_args.args[0], "UDHARI_ADDED")
                 response.close()
 
             with patch.object(
@@ -150,7 +209,7 @@ class UdhariRouteTests(unittest.TestCase):
             ) as invalidate, patch.object(
                 udhari_routes,
                 "push_event_notifications",
-            ), patch.object(
+            ) as notify, patch.object(
                 udhari_routes,
                 "get_udhari_dashboard",
                 return_value=_dashboard(),
@@ -177,6 +236,10 @@ class UdhariRouteTests(unittest.TestCase):
                     date(2026, 12, 14),
                 )
                 invalidate.assert_called_once_with(7)
+                self.assertEqual(
+                    notify.call_args.args[0],
+                    "UDHARI_SETTLEMENT",
+                )
                 response.close()
 
     def test_overpayment_and_invalid_upi_are_rejected_without_writes(self):

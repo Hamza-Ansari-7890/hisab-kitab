@@ -18,128 +18,131 @@ def _money(value):
     return Decimal(str(value or 0)).quantize(CENT)
 
 
+def _summary(row):
+    return {
+        "total_given": _money(row["total_given"]),
+        "total_repaid": _money(row["total_repaid"]),
+        "udhari_vasooli_total": _money(row["udhari_vasooli_total"]),
+        "open_count": int(row["open_count"]),
+        "closed_count": int(row["closed_count"]),
+    }
+
+
+def _page_navigation(page_data):
+    return {
+        "page": page_data["page"],
+        "per_page": page_data["per_page"],
+        "total_items": page_data["total_items"],
+        "total_pages": page_data["total_pages"],
+        "has_previous": page_data["page"] > 1,
+        "has_next": page_data["page"] < page_data["total_pages"],
+        "previous_page": page_data["page"] - 1,
+        "next_page": page_data["page"] + 1,
+    }
+
+
 def _enrich_entries(rows):
     entries = []
     for row in rows:
         entry = dict(row)
         amount = _money(entry["amount"])
-        repayments = []
-        total_repaid = ZERO
-        for repayment_row in entry.get("settlements", []):
-            repayment = dict(repayment_row)
-            repayment["paid_amount"] = _money(repayment["paid_amount"])
-            repayment["payment_label"] = (
-                repayment["upi_app"]
-                if repayment["payment_mode"] == "UPI"
-                else "Cash"
-            )
-            total_repaid += repayment["paid_amount"]
-            repayments.append(repayment)
-
         entry["amount"] = amount
         entry["total_given"] = amount
-        entry["total_repaid"] = total_repaid
-        entry["remaining_amount"] = max(ZERO, amount - total_repaid)
+        entry["total_repaid"] = _money(entry["total_repaid"])
+        entry["remaining_amount"] = max(
+            ZERO, amount - entry["total_repaid"]
+        )
         entry["payment_label"] = (
             entry["upi_app"] if entry["payment_mode"] == "UPI" else "Cash"
         )
-        entry["settlements"] = repayments
         entries.append(entry)
     return entries
 
 
-def _summary(entries):
-    return {
-        "total_given": sum((entry["total_given"] for entry in entries), ZERO),
-        "total_repaid": sum((entry["total_repaid"] for entry in entries), ZERO),
-        "udhari_vasooli_total": sum(
-            (
-                entry["remaining_amount"]
-                for entry in entries
-                if entry["status"] == "OPEN" and entry["remaining_amount"] > 0
-            ),
-            ZERO,
-        ),
-        "open_count": sum(entry["status"] == "OPEN" for entry in entries),
-        "closed_count": sum(entry["status"] == "CLOSED" for entry in entries),
-    }
+def _enrich_settlements(rows):
+    settlements = []
+    for row in rows:
+        repayment = dict(row)
+        repayment["paid_amount"] = _money(repayment["paid_amount"])
+        repayment["payment_label"] = (
+            repayment["upi_app"]
+            if repayment["payment_mode"] == "UPI"
+            else "Cash"
+        )
+        settlements.append(repayment)
+    return settlements
 
 
-def _vasooli_breakdown(entries, group_overview):
-    group_items = list(group_overview.get("group_vasooli_items", []))
-    group_total = sum((_money(item["amount"]) for item in group_items), ZERO)
-    udhari_items = [
-        {
-            "udhari_id": entry["id"],
-            "borrower_name": entry["borrower_name"],
-            "description": entry["description"],
-            "given_on": entry["given_on"],
-            "amount": entry["remaining_amount"],
-        }
-        for entry in entries
-        if entry["status"] == "OPEN" and entry["remaining_amount"] > 0
-    ]
-    udhari_total = sum((item["amount"] for item in udhari_items), ZERO)
-    return {
-        "group_vasooli_total": group_total,
-        "group_items": group_items,
-        "udhari_vasooli_total": udhari_total,
-        "udhari_items": udhari_items,
-        "combined_vasooli_total": group_total + udhari_total,
+def _ttl():
+    return current_app.config.get("CACHE_TTL_SECONDS", DEFAULT_TTL_SECONDS)
+
+
+def get_udhari_summary(user_id):
+    key = "udhari_summary:{}".format(user_id)
+    summary = get_cache(key)
+    if summary is not None:
+        return summary
+
+    version = get_cache_version(key)
+    summary = _summary(db.get_udhari_summary_data(user_id))
+    set_cache(key, summary, ttl=_ttl(), expected_version=version)
+    return summary
+
+
+def get_udhari_entries_page(user_id, status, page=1, per_page=20):
+    if status not in ("OPEN", "CLOSED"):
+        raise ValueError("Choose OPEN or CLOSED Udhari entries.")
+    key = "udhari_entries:{}:{}:{}:{}".format(
+        user_id, status, page, per_page
+    )
+    page_data = get_cache(key)
+    if page_data is not None:
+        return page_data
+
+    version = get_cache_version(key)
+    page_data = db.get_udhari_entries_page(
+        user_id, status, page, per_page
+    )
+    result = {
+        "entries": _enrich_entries(page_data["entries"]),
+        "entries_pagination": _page_navigation(page_data),
     }
+    if page_data["page"] == page:
+        set_cache(key, result, ttl=_ttl(), expected_version=version)
+    return result
+
+
+def get_udhari_settlements_page(user_id, page=1, per_page=20):
+    key = "udhari_settlements:{}:{}:{}".format(
+        user_id, page, per_page
+    )
+    page_data = get_cache(key)
+    if page_data is not None:
+        return page_data
+
+    version = get_cache_version(key)
+    page_data = db.get_udhari_settlements_page(user_id, page, per_page)
+    result = {
+        "settlements": _enrich_settlements(page_data["settlements"]),
+        "repayment_pagination": _page_navigation(page_data),
+    }
+    if page_data["page"] == page:
+        set_cache(key, result, ttl=_ttl(), expected_version=version)
+    return result
 
 
 def get_udhari_dashboard(
     user_id,
-    group_overview=None,
-    expected_breakdown_version=None,
+    status="OPEN",
+    page=1,
+    per_page=20,
+    settlements_page=1,
+    settlements_per_page=20,
 ):
-    user_key = str(user_id)
-    summary_key = "udhari_summary:{}".format(user_key)
-    log_key = "udhari_log:{}".format(user_key)
-    breakdown_key = "vasooli_breakdown:{}".format(user_key)
-
-    summary = get_cache(summary_key)
-    entries = get_cache(log_key)
-    breakdown = get_cache(breakdown_key)
-    if summary is not None and entries is not None and breakdown is not None:
-        return {
-            "summary": summary,
-            "entries": entries,
-            "breakdown": breakdown,
-        }
-
-    versions = {
-        key: get_cache_version(key)
-        for key in (summary_key, log_key, breakdown_key)
+    return {
+        "summary": get_udhari_summary(user_id),
+        **get_udhari_entries_page(user_id, status, page, per_page),
+        **get_udhari_settlements_page(
+            user_id, settlements_page, settlements_per_page
+        ),
     }
-    if expected_breakdown_version is not None:
-        versions[breakdown_key] = expected_breakdown_version
-    if group_overview is None:
-        homepage_key = "homepage_summary:{}".format(user_key)
-        group_overview = get_cache(homepage_key)
-        if group_overview is None:
-            homepage_version = get_cache_version(homepage_key)
-            group_overview = db.get_user_group_overview(user_id)
-            set_cache(
-                homepage_key,
-                group_overview,
-                ttl=current_app.config.get(
-                    "CACHE_TTL_SECONDS", DEFAULT_TTL_SECONDS
-                ),
-                expected_version=homepage_version,
-            )
-
-    entries = _enrich_entries(db.get_udhari_data(user_id))
-    summary = _summary(entries)
-    breakdown = _vasooli_breakdown(entries, group_overview)
-    ttl = current_app.config.get("CACHE_TTL_SECONDS", DEFAULT_TTL_SECONDS)
-    set_cache(summary_key, summary, ttl=ttl, expected_version=versions[summary_key])
-    set_cache(log_key, entries, ttl=ttl, expected_version=versions[log_key])
-    set_cache(
-        breakdown_key,
-        breakdown,
-        ttl=ttl,
-        expected_version=versions[breakdown_key],
-    )
-    return {"summary": summary, "entries": entries, "breakdown": breakdown}

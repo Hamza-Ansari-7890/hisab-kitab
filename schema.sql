@@ -4,6 +4,13 @@ CREATE DATABASE IF NOT EXISTS hisab_kitab
 
 USE hisab_kitab;
 
+DROP TABLE IF EXISTS settlements;
+DROP TABLE IF EXISTS split_shares;
+DROP TABLE IF EXISTS group_splits;
+DROP TABLE IF EXISTS group_members;
+DROP TABLE IF EXISTS expense_groups;
+DROP TABLE IF EXISTS groups_table;
+
 CREATE TABLE IF NOT EXISTS users (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     full_name VARCHAR(120) NOT NULL,
@@ -17,90 +24,6 @@ CREATE TABLE IF NOT EXISTS users (
     UNIQUE KEY uq_users_username (username),
     UNIQUE KEY uq_users_email (email),
     UNIQUE KEY uq_users_phone (phone)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS expense_groups (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    name VARCHAR(120) NOT NULL,
-    invite_code VARCHAR(24) NOT NULL,
-    created_by BIGINT UNSIGNED NOT NULL,
-    submission_token CHAR(43) NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_expense_groups_invite_code (invite_code),
-    UNIQUE KEY uq_expense_groups_creator_token (created_by, submission_token),
-    KEY idx_expense_groups_created_by (created_by),
-    CONSTRAINT fk_expense_groups_created_by
-        FOREIGN KEY (created_by) REFERENCES users (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS group_members (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    group_id BIGINT UNSIGNED NOT NULL,
-    user_id BIGINT UNSIGNED NOT NULL,
-    joined_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_group_members_group_user (group_id, user_id),
-    KEY idx_group_members_group_id (group_id),
-    KEY idx_group_members_user_id (user_id),
-    CONSTRAINT fk_group_members_group
-        FOREIGN KEY (group_id) REFERENCES expense_groups (id) ON DELETE CASCADE,
-    CONSTRAINT fk_group_members_user
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS group_splits (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    group_id BIGINT UNSIGNED NOT NULL,
-    created_by BIGINT UNSIGNED NOT NULL,
-    title VARCHAR(180) NOT NULL,
-    total_amount DECIMAL(10, 2) NOT NULL,
-    split_type VARCHAR(20) NOT NULL DEFAULT 'equal',
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id),
-    KEY idx_group_splits_group_id (group_id),
-    KEY idx_group_splits_group_created (group_id, created_at),
-    KEY idx_group_splits_created_by (created_by),
-    CONSTRAINT fk_group_splits_group
-        FOREIGN KEY (group_id) REFERENCES expense_groups (id) ON DELETE CASCADE,
-    CONSTRAINT fk_group_splits_created_by
-        FOREIGN KEY (created_by) REFERENCES users (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS split_shares (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    split_id BIGINT UNSIGNED NOT NULL,
-    user_id BIGINT UNSIGNED NOT NULL,
-    share_amount DECIMAL(10, 2) NOT NULL,
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_split_shares_split_user (split_id, user_id),
-    KEY idx_split_shares_split_id (split_id),
-    KEY idx_split_shares_user_id (user_id),
-    CONSTRAINT fk_split_shares_split
-        FOREIGN KEY (split_id) REFERENCES group_splits (id) ON DELETE CASCADE,
-    CONSTRAINT fk_split_shares_user
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS settlements (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    group_id BIGINT UNSIGNED NOT NULL,
-    payer_id BIGINT UNSIGNED NOT NULL,
-    payee_id BIGINT UNSIGNED NOT NULL,
-    amount DECIMAL(10, 2) NOT NULL,
-    note VARCHAR(180) NULL,
-    settled_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id),
-    KEY idx_settlements_group_id (group_id),
-    KEY idx_settlements_group_date (group_id, settled_at),
-    KEY idx_settlements_payer (payer_id),
-    KEY idx_settlements_payee (payee_id),
-    CONSTRAINT fk_settlements_group
-        FOREIGN KEY (group_id) REFERENCES expense_groups (id) ON DELETE CASCADE,
-    CONSTRAINT fk_settlements_payer
-        FOREIGN KEY (payer_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT fk_settlements_payee
-        FOREIGN KEY (payee_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS monthly_budgets (
@@ -165,6 +88,8 @@ CREATE TABLE IF NOT EXISTS udhari_settlements (
     PRIMARY KEY (id),
     KEY idx_udhari_settlements_entry_date (udhari_id, settled_on),
     KEY idx_udhari_settlements_lender (lender_id),
+    KEY idx_udhari_settlements_lender_history
+        (lender_id, settled_on, created_at, id),
     CONSTRAINT fk_udhari_settlements_entry
         FOREIGN KEY (udhari_id) REFERENCES udhari_entries (id) ON DELETE CASCADE,
     CONSTRAINT fk_udhari_settlements_lender

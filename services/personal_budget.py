@@ -59,10 +59,6 @@ def _money(value):
     return Decimal(str(value)).quantize(CENT)
 
 
-def _expense_date(value):
-    return value.date() if hasattr(value, "date") else value
-
-
 def _month_pace(month_year, budget_amount, total_spent, today_spent, today):
     month_start = validate_month_year(month_year)
     days_in_month = calendar.monthrange(month_start.year, month_start.month)[1]
@@ -87,43 +83,36 @@ def _month_pace(month_year, budget_amount, total_spent, today_spent, today):
     return remaining_days, daily_allowance
 
 
-def _build_summary(budget_amount, expenses, month_year, today):
-    budget_amount = _money(budget_amount) if budget_amount is not None else None
-    total_spent = sum((_money(row["amount"]) for row in expenses), Decimal("0.00"))
-    is_current_month = month_year == month_for_date(today)
-    today_spent = (
-        sum(
-            (
-                _money(row["amount"])
-                for row in expenses
-                if _expense_date(row["spent_on"]) == today
-            ),
-            Decimal("0.00"),
-        )
-        if is_current_month
-        else Decimal("0.00")
+def _build_summary(budget_amount, summary_data, month_year, today):
+    budget_amount = (
+        _money(budget_amount) if budget_amount is not None else None
     )
+    total_spent = _money(summary_data["total_spent"])
+    today_spent = _money(summary_data["today_spent"])
+    is_current_month = month_year == month_for_date(today)
+    if not is_current_month:
+        today_spent = Decimal("0.00")
 
     categories = {}
-    for row in expenses:
+    for row in summary_data["categories"]:
         category = row["category"]
-        details = categories.setdefault(
-            category, {"category": category, "total_amount": Decimal("0.00")}
-        )
-        details["total_amount"] += _money(row["amount"])
-
-    category_breakdown = []
-    for details in categories.values():
+        total_amount = _money(row["total_amount"])
         percentage = (
-            (details["total_amount"] * 100 / total_spent).quantize(
+            (total_amount * 100 / total_spent).quantize(
                 Decimal("0.1"), rounding=ROUND_HALF_UP
             )
             if total_spent
             else Decimal("0.0")
         )
-        category_breakdown.append({**details, "percentage": percentage})
-    category_breakdown.sort(
-        key=lambda item: (-item["total_amount"], item["category"].casefold())
+        categories[category] = {
+            "category": category,
+            "total_amount": total_amount,
+            "percentage": percentage,
+            "total_count": int(row["total_count"]),
+        }
+    category_breakdown = sorted(
+        categories.values(),
+        key=lambda item: (-item["total_amount"], item["category"].casefold()),
     )
 
     if budget_amount is None:
@@ -156,37 +145,74 @@ def _build_summary(budget_amount, expenses, month_year, today):
         "is_daily_limit_exceeded": (
             daily_allowance is not None and today_spent > daily_allowance
         ),
-        "total_expenses": len(expenses),
+        "total_expenses": int(summary_data["total_expenses"]),
         "categories": category_breakdown,
     }
 
 
-def get_personal_expense_dashboard(user_id, month_year, today=None):
+def get_personal_expense_summary(user_id, month_year, today=None):
     validate_month_year(month_year)
     today = today or today_in_india()
     summary_key = "personal_expense_summary:{}:{}".format(user_id, month_year)
-    log_key = "personal_expense_log:{}:{}".format(user_id, month_year)
     summary = get_cache(summary_key)
-    expenses = get_cache(log_key)
-    if summary is not None and expenses is not None:
-        return {"summary": summary, "expenses": expenses}
+    if summary is not None:
+        return summary
 
-    summary_version = get_cache_version(summary_key)
-    log_version = get_cache_version(log_key)
-    stored_data = db.get_personal_expense_data(user_id, month_year)
-    expenses = stored_data["expenses"]
+    version = get_cache_version(summary_key)
+    summary_data = db.get_personal_expense_summary_data(
+        user_id, month_year, today
+    )
     summary = _build_summary(
-        stored_data["budget_amount"], expenses, month_year, today
+        summary_data["budget_amount"], summary_data, month_year, today
     )
     ttl = current_app.config.get("CACHE_TTL_SECONDS", DEFAULT_TTL_SECONDS)
     set_cache(
         summary_key,
         summary,
         ttl=ttl,
-        expected_version=summary_version,
+        expected_version=version,
     )
-    set_cache(log_key, expenses, ttl=ttl, expected_version=log_version)
-    return {"summary": summary, "expenses": expenses}
+    return summary
+
+
+def _expense_page_key(user_id, month_year, page, per_page):
+    return "personal_expense_page:{}:{}:{}:{}".format(
+        user_id, month_year, page, per_page
+    )
+
+
+def _add_page_navigation(page_data):
+    page_data["has_previous"] = page_data["page"] > 1
+    page_data["has_next"] = page_data["page"] < page_data["total_pages"]
+    page_data["previous_page"] = page_data["page"] - 1
+    page_data["next_page"] = page_data["page"] + 1
+    return page_data
+
+
+def get_personal_expense_page(user_id, month_year, page=1, per_page=20):
+    validate_month_year(month_year)
+    key = _expense_page_key(user_id, month_year, page, per_page)
+    page_data = get_cache(key)
+    if page_data is not None:
+        return page_data
+
+    version = get_cache_version(key)
+    page_data = _add_page_navigation(
+        db.get_personal_expense_page(user_id, month_year, page, per_page)
+    )
+    ttl = current_app.config.get("CACHE_TTL_SECONDS", DEFAULT_TTL_SECONDS)
+    if page_data["page"] == page:
+        set_cache(key, page_data, ttl=ttl, expected_version=version)
+    return page_data
+
+
+def get_personal_expense_dashboard(
+    user_id, month_year, today=None, page=1, per_page=20
+):
+    return {
+        "summary": get_personal_expense_summary(user_id, month_year, today=today),
+        **get_personal_expense_page(user_id, month_year, page, per_page),
+    }
 
 
 def check_expense_guard(

@@ -1,144 +1,132 @@
 {% extends "base.html" %}
 {% block title %}Overview{% endblock %}
-{% macro group_card(group) %}
-  <article class="group-card home-group-card" data-group-card data-group-status="{{ group.ledger_status }}">
-    <div class="group-card-top">
-      <span class="group-mark"><i class="bi bi-people-fill"></i></span>
-      <div class="group-card-badges">
-        {% if group.is_new_group %}<span class="group-state-badge badge-new">NEW / SOLO</span>{% endif %}
-        <span class="group-state-badge{% if group.is_unsettled %} badge-unsettled{% else %} badge-settled{% endif %}">{{ "UNSETTLED" if group.is_unsettled else "SETTLED" }}</span>
-      </div>
-    </div>
-    <h3>{{ group.name }}</h3>
-    <div class="group-card-meta">
-      <span><i class="bi bi-people me-1"></i>{{ group.member_count }} member{% if group.member_count != 1 %}s{% endif %}</span>
-      <span><i class="bi bi-receipt me-1"></i>{{ group.split_count }} split{% if group.split_count != 1 %}s{% endif %}</span>
-    </div>
-    <div class="group-card-bottom">
-      <button class="invite-code-copy" type="button" data-copy-code="{{ group.invite_code }}" aria-label="Copy invite code {{ group.invite_code }}"><span>{{ group.invite_code }}</span><i class="bi bi-copy"></i></button>
-      <a class="open-group-link" href="{{ url_for('groups.group_detail', group_id=group.id) }}">Open group <i class="bi bi-arrow-up-right"></i></a>
-    </div>
-  </article>
-{% endmacro %}
 {% block content %}
-<section class="dashboard container">
-  <div class="dashboard-header">
-    <div><span class="eyebrow">OVERVIEW</span><h1>Your shared expenses</h1><p>Keep track of group balances and split expenses.</p></div>
-  </div>
-  <div class="home-action-bar" aria-label="Group actions">
-    <div class="group-action-buttons">
-      <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newGroupModal"><i class="bi bi-plus-lg me-2"></i>New Group</button>
-      <button class="btn btn-outline-group" type="button" data-bs-toggle="modal" data-bs-target="#joinGroupModal"><i class="bi bi-key me-2"></i>Join Group</button>
+<section class="personal-dashboard container">
+  <header class="personal-dashboard-header">
+    <div>
+      <span class="eyebrow">YOUR PERSONAL FINANCE</span>
+      <h1>A clearer view of your money</h1>
+      <p>Track this month's spending and keep every repayment in sight.</p>
     </div>
-  </div>
-  <section class="home-balance-grid" aria-label="Your balances">
-    <article class="home-balance-card home-balance-pay">
-      <span class="home-balance-icon"><i class="bi bi-arrow-up-right"></i></span>
-      <div><span class="eyebrow">MUJHE PAY KARNA HAI</span><p class="home-balance-value">{{ group_totals.total_pay|inr }}</p><small>Total across all your groups</small></div>
-    </article>
-    <button class="home-balance-card home-balance-receive home-balance-action" type="button" data-bs-toggle="modal" data-bs-target="#vasooliBreakdownModal" aria-haspopup="dialog">
-      <span class="home-balance-icon"><i class="bi bi-arrow-down-left"></i></span>
-      <div><span class="eyebrow">KITNA MUJHE LENA HAI</span><p class="home-balance-value">{{ vasooli_breakdown.combined_vasooli_total|inr }}</p><small>Paisa vasooli · Groups + Udhari</small></div>
-      <span class="vasooli-card-hint">View breakdown <i class="bi bi-arrow-up-right"></i></span>
-    </button>
+    <span class="personal-dashboard-mark" aria-hidden="true"><i class="bi bi-journal-check"></i></span>
+  </header>
+
+  <section class="personal-summary-grid" aria-label="Personal finance summary">
+    <a class="personal-summary-card vasooli-summary-card" href="{{ url_for('udhari.index') }}">
+      <span class="personal-summary-icon"><i class="bi bi-cash-coin"></i></span>
+      <span class="eyebrow">PAISA VASOOLI</span>
+      <strong>{{ udhari_summary.udhari_vasooli_total|inr }}</strong>
+      <small>{{ udhari_summary.open_count }} open Udhari request{% if udhari_summary.open_count != 1 %}s{% endif %} · Collect from Udhari</small>
+      <span class="personal-card-link">View Udhari <i class="bi bi-arrow-up-right"></i></span>
+    </a>
+
+    <a class="personal-summary-card budget-summary-card{% if budget_summary.is_exceeded or budget_summary.is_daily_limit_exceeded %} budget-summary-warning{% endif %}" href="{{ url_for('expenses.index') }}">
+      <span class="personal-summary-icon"><i class="bi bi-wallet2"></i></span>
+      <span class="eyebrow">THIS MONTH · {{ month_year }}</span>
+      <strong>{{ budget_summary.total_spent|inr }} <span>spent</span></strong>
+      <small>
+        Budget:
+        {% if budget_summary.budget_amount is not none %}{{ budget_summary.budget_amount|inr }}{% else %}Not set{% endif %}
+        · Remaining:
+        {% if budget_summary.remaining_budget is not none %}{{ budget_summary.remaining_budget|inr }}{% else %}Set a budget{% endif %}
+      </small>
+      {% if budget_summary.is_exceeded %}
+        <span class="budget-summary-status"><i class="bi bi-exclamation-triangle-fill"></i> Monthly budget exceeded</span>
+      {% elif budget_summary.is_daily_limit_exceeded %}
+        <span class="budget-summary-status"><i class="bi bi-speedometer2"></i> Daily safe limit exceeded</span>
+      {% else %}
+        <span class="personal-card-link">View expenses <i class="bi bi-arrow-up-right"></i></span>
+      {% endif %}
+    </a>
   </section>
-  <section class="groups-section" id="your-groups">
-    <div class="section-heading">
-      <div><span class="eyebrow">YOUR LEDGERS</span><h2>Groups <span class="group-count">{{ groups|length }}</span></h2></div>
+
+  <section class="home-entry-forms row g-3" aria-label="Quick entry forms">
+    <div class="col-12 col-md-6">
+      <article class="expense-panel home-entry-panel" id="addExpenseForm" aria-labelledby="addExpenseHeading">
+        <div class="expense-panel-heading">
+          <div><span class="eyebrow">DAILY ROUTINE</span><h2 id="addExpenseHeading">Add an expense</h2></div>
+          <span class="expense-panel-mark"><i class="bi bi-receipt"></i></span>
+        </div>
+        <form method="post" action="{{ url_for('expenses.add') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="month_year" value="{{ month_year }}">
+          <input type="hidden" name="return_to" value="home">
+          <div class="mb-3">
+            <label class="form-label" for="homeExpenseAmount">Amount <span class="currency-hint">INR · ₹</span></label>
+            <div class="input-group expense-amount-group"><span class="input-group-text">₹</span><input class="form-control" id="homeExpenseAmount" name="amount" type="number" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" required></div>
+          </div>
+          <div class="row g-3">
+            <div class="col-12 col-sm-6">
+              <label class="form-label" for="homeExpenseCategory">Category</label>
+              <select class="form-select" id="homeExpenseCategory" name="category" required>
+                <option value="" selected disabled>Choose a category</option>
+                {% for category in expense_categories %}<option value="{{ category }}">{{ category }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-sm-6">
+              <label class="form-label" for="homeExpenseDate">Spent on</label>
+              <input class="form-control" id="homeExpenseDate" name="spent_on" type="date" value="{{ today.isoformat() }}" required>
+            </div>
+          </div>
+          <div class="mt-3 mb-3">
+            <label class="form-label" for="homeExpenseNote">Routine note <span class="optional-label">OPTIONAL</span></label>
+            <input class="form-control" id="homeExpenseNote" name="note" type="text" maxlength="220" placeholder="What or where did you spend on?">
+          </div>
+          <button class="btn btn-primary w-100" type="submit" data-loading-text="Adding expense...">Add expense <i class="bi bi-arrow-right ms-1"></i></button>
+        </form>
+      </article>
     </div>
-    {% if groups %}
-      <div class="groups-grid">{% for group in groups %}{{ group_card(group) }}{% endfor %}</div>
-    {% else %}
-      <div class="groups-empty">
-        <div class="empty-group-icon"><i class="bi bi-journal-plus"></i></div>
-        <div><h3>No groups yet</h3><p>Create a group or join one with an invite code.</p></div>
-        <button class="btn btn-outline-group btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#newGroupModal">Create your first group <i class="bi bi-arrow-right ms-1"></i></button>
-      </div>
-    {% endif %}
+
+    <div class="col-12 col-md-6">
+      <article class="udhari-panel home-entry-panel" id="addUdhariForm" aria-labelledby="addUdhariHeading">
+        <div class="udhari-panel-heading">
+          <div><span class="eyebrow">PERSONAL CREDIT LEDGER</span><h2 id="addUdhariHeading">Add Udhari</h2></div>
+          <span class="udhari-panel-mark"><i class="bi bi-cash-coin"></i></span>
+        </div>
+        <form method="post" action="{{ url_for('udhari.add') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="return_to" value="home">
+          <div class="mb-3">
+            <label class="form-label" for="homeBorrowerName">Person name</label>
+            <input class="form-control" id="homeBorrowerName" name="borrower_name" type="text" maxlength="120" autocomplete="name" required>
+          </div>
+          <div class="row g-3">
+            <div class="col-12 col-sm-6">
+              <label class="form-label" for="homeUdhariAmount">Amount <span class="currency-hint">INR · ₹</span></label>
+              <div class="input-group expense-amount-group"><span class="input-group-text">₹</span><input class="form-control" id="homeUdhariAmount" name="amount" type="number" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" required></div>
+            </div>
+            <div class="col-12 col-sm-6">
+              <label class="form-label" for="homeGivenOn">Date given</label>
+              <input class="form-control" id="homeGivenOn" name="given_on" type="date" value="{{ today.isoformat() }}" required>
+            </div>
+          </div>
+          <div class="mt-3 mb-3">
+            <label class="form-label" for="homePaymentMode">Payment mode</label>
+            <select class="form-select" id="homePaymentMode" name="payment_mode" data-payment-mode required>
+              <option value="CASH" selected>Cash</option><option value="UPI">UPI</option>
+            </select>
+          </div>
+          <div class="upi-fields" data-upi-fields hidden>
+            <div class="mb-3">
+              <label class="form-label" for="homeUpiApp">UPI app</label>
+              <select class="form-select" id="homeUpiApp" name="upi_app" data-upi-app-select>
+                <option value="">Choose an app</option>
+                <option>Google Pay</option><option>PhonePe</option><option>Paytm</option><option>BHIM</option><option value="Other UPI">Other</option>
+              </select>
+            </div>
+            <div class="mb-3" data-custom-upi-fields hidden>
+              <label class="form-label" for="homeCustomUpiApp">Other app name <span class="optional-label">OPTIONAL</span></label>
+              <input class="form-control" id="homeCustomUpiApp" name="custom_upi_app" type="text" maxlength="40">
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="homeUdhariDescription">Description <span class="optional-label">OPTIONAL</span></label>
+            <textarea class="form-control" id="homeUdhariDescription" name="description" rows="2" maxlength="255" placeholder="Why was the money given?"></textarea>
+          </div>
+          <button class="btn btn-primary w-100" type="submit" data-loading-text="Saving udhari...">Save Udhari <i class="bi bi-arrow-right ms-1"></i></button>
+        </form>
+      </article>
+    </div>
   </section>
 </section>
-
-<div class="modal fade group-modal vasooli-modal" id="vasooliBreakdownModal" tabindex="-1" aria-labelledby="vasooliBreakdownTitle" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-    <div class="modal-content">
-      <div class="modal-header">
-        <div><span class="eyebrow">PAISA VASOOLI</span><h2 class="modal-title" id="vasooliBreakdownTitle">Kitna mujhe lena hai</h2></div>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-      <div class="modal-body">
-        <section class="vasooli-breakdown-section">
-          <div class="vasooli-breakdown-heading"><h3>From Groups</h3><strong>{{ vasooli_breakdown.group_vasooli_total|inr }}</strong></div>
-          {% if vasooli_breakdown.group_items %}
-            <ul class="vasooli-breakdown-list">
-              {% for item in vasooli_breakdown.group_items %}
-                <li><span><strong>{{ item.group_name }}</strong><small>{{ item.borrower_name }} owes</small></span><b>{{ item.amount|inr }}</b></li>
-              {% endfor %}
-            </ul>
-          {% else %}<p class="vasooli-empty-copy">No group receivables right now.</p>{% endif %}
-        </section>
-        <section class="vasooli-breakdown-section">
-          <div class="vasooli-breakdown-heading"><h3>From Udhari</h3><strong>{{ vasooli_breakdown.udhari_vasooli_total|inr }}</strong></div>
-          {% if vasooli_breakdown.udhari_items %}
-            <ul class="vasooli-breakdown-list">
-              {% for item in vasooli_breakdown.udhari_items %}
-                <li><span><strong>{{ item.borrower_name }}</strong><small>{{ item.description or "Personal udhari" }} · {{ item.given_on.strftime("%b %d, %Y") }}</small></span><b>{{ item.amount|inr }}</b></li>
-              {% endfor %}
-            </ul>
-          {% else %}<p class="vasooli-empty-copy">No open udhari to collect.</p>{% endif %}
-        </section>
-      </div>
-      <div class="modal-footer"><a class="btn btn-primary" href="{{ url_for('udhari.index') }}">Open Udhari tracker <i class="bi bi-arrow-right ms-1"></i></a></div>
-    </div>
-  </div>
-</div>
-
-<div class="modal fade group-modal" id="newGroupModal" tabindex="-1" aria-labelledby="newGroupModalLabel" aria-hidden="true"{% if created_group %} data-auto-show="true"{% endif %}>
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      {% if created_group %}
-        <div class="modal-body group-created-state">
-          <button type="button" class="btn-close modal-dismiss" data-bs-dismiss="modal" aria-label="Close"></button>
-          <span class="created-icon"><i class="bi bi-check2"></i></span><span class="eyebrow">YOUR SHARED LEDGER IS READY</span>
-          <h2 id="newGroupModalLabel">{{ created_group.name }}</h2><p>Invite your people with this group code.</p>
-          <div class="created-code-row"><code>{{ created_group.invite_code }}</code><button class="btn btn-primary-soft" type="button" data-copy-code="{{ created_group.invite_code }}"><i class="bi bi-copy me-1"></i>Copy</button></div>
-          <a class="btn btn-primary w-100 mt-3" href="/groups/{{ created_group.id }}">Open your group <i class="bi bi-arrow-right ms-2"></i></a>
-        </div>
-      {% else %}
-        <div class="modal-header">
-          <div><span class="eyebrow">A PLACE TO SHARE THE TAB</span><h2 class="modal-title" id="newGroupModalLabel">Create a group</h2></div>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-        </div>
-        <form method="post" action="/groups/create">
-          <div class="modal-body">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="submission_token" value="{{ group_submission_token }}">
-            <label class="form-label" for="groupName">Group name</label>
-            <input class="form-control" id="groupName" name="name" type="text" minlength="1" maxlength="120" placeholder="e.g. Weekend in Hunza" required>
-            <p class="modal-help"><i class="bi bi-info-circle me-1"></i> You’ll be added as the first member.</p>
-          </div>
-          <div class="modal-footer"><button class="btn btn-quiet" type="button" data-bs-dismiss="modal">Not now</button><button class="btn btn-primary" type="submit" data-loading-text="Creating group...">Create group <i class="bi bi-arrow-right ms-1"></i></button></div>
-        </form>
-      {% endif %}
-    </div>
-  </div>
-</div>
-<div class="modal fade group-modal" id="joinGroupModal" tabindex="-1" aria-labelledby="joinGroupModalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <div class="modal-header">
-        <div><span class="eyebrow">PICK UP THE THREAD</span><h2 class="modal-title" id="joinGroupModalLabel">Join a group</h2></div>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-      <form method="post" action="/groups/join">
-        <div class="modal-body">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <label class="form-label" for="inviteCode">Group invite code</label>
-          <input class="form-control invite-code-input" id="inviteCode" name="invite_code" type="text" minlength="11" maxlength="11" pattern="HK-[A-Za-z2-9]{8}" placeholder="HK-8X4M2PAB" autocomplete="off" autocapitalize="characters" spellcheck="false" title="Enter the 11-character code shown by a group member." required>
-          <p class="modal-help"><i class="bi bi-lock me-1"></i> Ask a group member to share their invite code.</p>
-        </div>
-        <div class="modal-footer"><button class="btn btn-quiet" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit" data-loading-text="Joining group...">Join group <i class="bi bi-arrow-right ms-1"></i></button></div>
-      </form>
-    </div>
-  </div>
-</div>
 {% endblock %}

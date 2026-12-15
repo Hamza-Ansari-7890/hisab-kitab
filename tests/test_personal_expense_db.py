@@ -16,6 +16,7 @@ class ExpenseCursor:
         self.executed = []
         self.rows = []
         self.lastrowid = 41
+        self.pagination_index_exists = True
 
     def execute(self, query, params=None):
         normalized = " ".join(query.split())
@@ -30,6 +31,8 @@ class ExpenseCursor:
             self.rows = [(9,)] if self.existing_month else []
         elif normalized.startswith("SELECT month_year FROM personal_expenses"):
             self.rows = [(self.existing_month,)] if self.existing_month else []
+        elif normalized.startswith("SELECT COUNT(*) FROM information_schema.statistics"):
+            self.rows = [(int(self.pagination_index_exists),)]
         else:
             self.rows = []
 
@@ -144,8 +147,7 @@ class PersonalExpenseDatabaseTests(unittest.TestCase):
     def test_existing_init_db_flow_runs_idempotent_expense_table_statements(self):
         cursor, connection = self._connection(None, Decimal("0.00"), Decimal("0.00"))
         with patch.object(db, "get_connection", return_value=connection):
-            with patch.object(db, "_ensure_schema_migrations") as migrations:
-                db.initialize_database()
+            db.initialize_database()
 
         schema_statements = [sql for sql, _ in cursor.executed]
         self.assertTrue(
@@ -185,9 +187,47 @@ class PersonalExpenseDatabaseTests(unittest.TestCase):
             )
         )
         self.assertIn("DROP TABLE IF EXISTS notifications", schema_statements)
-        migrations.assert_called_once_with(cursor)
+        self.assertTrue(
+            any(
+                "information_schema.statistics" in sql
+                for sql in schema_statements
+            )
+        )
+        drop_tables = (
+            "settlements",
+            "split_shares",
+            "group_splits",
+            "group_members",
+            "expense_groups",
+            "groups_table",
+        )
+        drop_statements = []
+        for table_name in drop_tables:
+            statement = "DROP TABLE IF EXISTS {}".format(table_name)
+            self.assertIn(
+                statement,
+                schema_statements,
+            )
+            drop_statements.append(schema_statements.index(statement))
+        self.assertEqual(drop_statements, sorted(drop_statements))
         self.assertEqual(connection.commits, 1)
         self.assertEqual(connection.closes, 1)
+
+    def test_init_db_adds_missing_repayment_history_index(self):
+        cursor, connection = self._connection(None, Decimal("0.00"), Decimal("0.00"))
+        cursor.pagination_index_exists = False
+        with patch.object(db, "get_connection", return_value=connection):
+            db.initialize_database()
+
+        self.assertTrue(
+            any(
+                sql.startswith(
+                    "ALTER TABLE `udhari_settlements` ADD INDEX "
+                    "`idx_udhari_settlements_lender_history`"
+                )
+                for sql, _ in cursor.executed
+            )
+        )
 
 
 if __name__ == "__main__":

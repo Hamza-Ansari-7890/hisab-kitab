@@ -37,7 +37,7 @@ class PushNotificationServiceTests(unittest.TestCase):
             "auth_key": "auth",
         }
 
-    def test_event_dispatch_batches_lookup_and_sends_personalized_cheeky_payloads(self):
+    def test_udhari_event_dispatch_batches_lookup_and_sends_personalized_payloads(self):
         subscriptions = [
             self._subscription(7, "https://fcm.googleapis.com/device/7"),
             self._subscription(8, "https://fcm.googleapis.com/device/8"),
@@ -46,15 +46,11 @@ class PushNotificationServiceTests(unittest.TestCase):
             {
                 "user_id": user_id,
                 "context": {
-                    "actor_name": "Asha",
-                    "group_name": "Trip",
-                    "group_id": 41,
-                    "split_title": "Dinner",
+                    "borrower_name": "Person {}".format(user_id),
                     "amount": Decimal("125.50"),
-                    "member_share": share,
                 },
             }
-            for user_id, share in ((7, Decimal("62.75")), (8, Decimal("62.75")))
+            for user_id in (7, 8)
         ]
         with self.app.app_context():
             with patch(
@@ -63,14 +59,14 @@ class PushNotificationServiceTests(unittest.TestCase):
             ) as load, patch(
                 "services.push_notifications.webpush"
             ) as deliver:
-                results = push_event_notifications("SPLIT_CREATED", contexts)
+                results = push_event_notifications("UDHARI_ADDED", contexts)
 
         self.assertEqual(results, {"sent": 2, "expired": 0, "failed": 0})
         load.assert_called_once_with([7, 8])
         payloads = [json.loads(call.kwargs["data"]) for call in deliver.call_args_list]
-        self.assertTrue(all(payload["title"] == "Paisa alert!" for payload in payloads))
+        self.assertTrue(all(payload["title"] == "Paisa gaya, entry aayi" for payload in payloads))
         self.assertTrue(all("₹125.50" in payload["body"] for payload in payloads))
-        self.assertTrue(all(payload["url"] == "/groups/41" for payload in payloads))
+        self.assertTrue(all(payload["url"] == "/udhari" for payload in payloads))
         self.assertTrue(all(payload["icon"].startswith("/static/icons/") for payload in payloads))
 
     def test_expired_endpoint_is_deleted_and_user_cache_invalidated(self):
@@ -118,28 +114,11 @@ class PushNotificationServiceTests(unittest.TestCase):
 
     def test_each_event_builds_a_cheeky_payload_with_inr_and_safe_local_url(self):
         cases = [
-            ("SPLIT_CREATED", {
-                "actor_name": "Asha", "group_name": "Trip", "group_id": 41,
-                "split_title": "Dinner", "amount": Decimal("125.50"),
-                "member_share": Decimal("62.75"),
-            }, "/groups/41"),
-            ("SPLIT_EDITED", {
-                "group_name": "Trip", "group_id": 41, "split_title": "Dinner",
-                "amount": Decimal("125.50"),
-            }, "/groups/41"),
-            ("SPLIT_DELETED", {
-                "group_name": "Trip", "group_id": 41, "split_title": "Dinner",
-                "amount": Decimal("125.50"),
-            }, "/groups/41"),
-            ("MEMBER_JOINED", {
-                "member_name": "Asha", "group_name": "Trip", "group_id": 41,
-            }, "/groups/41"),
-            ("SETTLEMENT_MADE", {
-                "context_name": "Trip", "group_id": 41,
-                "amount": Decimal("50.00"),
-            }, "/groups/41"),
             ("UDHARI_ADDED", {
                 "borrower_name": "Asha", "amount": Decimal("50.00"),
+            }, "/udhari"),
+            ("UDHARI_SETTLEMENT", {
+                "context_name": "Udhari for Asha", "amount": Decimal("50.00"),
             }, "/udhari"),
             ("BUDGET_EXCEEDED", {
                 "month": "2026-12", "guard_name": "monthly budget",
@@ -147,7 +126,7 @@ class PushNotificationServiceTests(unittest.TestCase):
             }, "/expenses"),
             ("MONTHLY_VASOOLI", {
                 "vasooli_amount": Decimal("350.00"), "month": "2026-12",
-            }, "/"),
+            }, "/udhari"),
         ]
         with self.app.app_context():
             payloads = [
@@ -162,12 +141,12 @@ class PushNotificationServiceTests(unittest.TestCase):
                 self.assertTrue(payload["body"])
                 self.assertEqual(payload["icon"], "/static/icons/icon-192x192.png")
                 self.assertEqual(payload["badge"], "/static/icons/icon-192x192.png")
-        self.assertIn("₹125.50", payloads[0]["body"])
-        self.assertIn("₹62.75", payloads[0]["body"])
-        self.assertIn("₹5.00", payloads[6]["body"])
+        self.assertIn("₹50.00", payloads[0]["body"])
+        self.assertIn("₹50.00", payloads[1]["body"])
+        self.assertIn("₹5.00", payloads[2]["body"])
 
     def test_monthly_dispatch_claims_once_and_records_success(self):
-        breakdown = {"combined_vasooli_total": Decimal("350.00")}
+        summary = {"udhari_vasooli_total": Decimal("350.00")}
         with self.app.app_context():
             with patch(
                 "services.push_notifications.month_for_date",
@@ -179,11 +158,8 @@ class PushNotificationServiceTests(unittest.TestCase):
                 "services.push_notifications.db.get_push_subscriber_user_ids",
                 return_value=[7],
             ), patch(
-                "services.push_notifications._get_group_overview",
-                return_value={"groups": []},
-            ), patch(
-                "services.push_notifications.get_udhari_dashboard",
-                return_value={"breakdown": breakdown},
+                "services.push_notifications.get_udhari_summary",
+                return_value=summary,
             ), patch(
                 "services.push_notifications.db.claim_push_monthly_digest",
                 return_value=True,

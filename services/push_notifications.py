@@ -6,43 +6,21 @@ from flask import current_app
 from pywebpush import WebPushException, webpush
 from requests.exceptions import RequestException
 
-from services.cache import (
-    DEFAULT_TTL_SECONDS,
-    get_cache,
-    get_cache_version,
-    invalidate_user_cache,
-    set_cache,
-)
+from services.cache import invalidate_user_cache
 from services.currency import format_inr
 from services.personal_budget import month_for_date, today_in_india
-from services.udhari import get_udhari_dashboard
+from services.udhari import get_udhari_summary
 
 
 PUSH_ICON = "/static/icons/icon-192x192.png"
 EVENT_COPY = {
-    "SPLIT_CREATED": (
-        "Paisa alert!",
-        "{actor_name} ne {group_name} mein '{split_title}' ka {amount} split daala. Tumhara share {member_share} hai.",
-    ),
-    "SPLIT_EDITED": (
-        "Hisaab ka plot twist",
-        "'{split_title}' ka {group_name} wala hisaab update hua. Naya total {amount} hai.",
-    ),
-    "SPLIT_DELETED": (
-        "Ledger mein safai",
-        "'{split_title}' ka {amount} wala split {group_name} se hata diya gaya.",
-    ),
-    "MEMBER_JOINED": (
-        "Nayi entry, naya hisaab",
-        "{member_name} ne {group_name} mein entry maar li. Ab split squad aur badi!",
-    ),
-    "SETTLEMENT_MADE": (
-        "Vasooli radar update",
-        "{context_name} mein {amount} ka payment record hua. Hisaab ab fresh hai.",
-    ),
     "UDHARI_ADDED": (
         "Paisa gaya, entry aayi",
         "{borrower_name} ko {amount} udhar diya. Dosti apni jagah, hisaab apni jagah!",
+    ),
+    "UDHARI_SETTLEMENT": (
+        "Vasooli radar update",
+        "{context_name} mein {amount} ka repayment record hua. Hisaab ab fresh hai!",
     ),
     "BUDGET_EXCEEDED": (
         "Budget guard ne pakda",
@@ -50,27 +28,21 @@ EVENT_COPY = {
     ),
     "MONTHLY_VASOOLI": (
         "Mahine ki vasooli report",
-        "Groups aur udhari mila kar {vasooli_amount} pending hai. Polite reminder bhejne ka waqt!",
+        "Open udhari mein {vasooli_amount} pending hai. Vasooli reminder ka waqt!",
     ),
 }
 
 
 def _format_context(context):
     values = dict(context)
-    for key in ("amount", "member_share", "overage", "vasooli_amount"):
+    for key in ("amount", "overage", "vasooli_amount"):
         if key in values:
             values[key] = format_inr(values[key])
     return values
 
 
-def _event_url(event_type, context):
-    group_id = context.get("group_id")
-    if event_type.startswith(("SPLIT_", "MEMBER_JOINED", "SETTLEMENT_MADE")) and group_id:
-        try:
-            return "/groups/{}".format(int(group_id))
-        except (TypeError, ValueError):
-            current_app.logger.warning("Ignoring invalid group id in push event.")
-    if event_type in ("UDHARI_ADDED", "SETTLEMENT_MADE"):
+def _event_url(event_type):
+    if event_type in ("UDHARI_ADDED", "UDHARI_SETTLEMENT", "MONTHLY_VASOOLI"):
         return "/udhari"
     if event_type == "BUDGET_EXCEEDED":
         return "/expenses"
@@ -84,7 +56,7 @@ def _notification_payload(event_type, context):
     return {
         "title": title,
         "body": body_template.format(**_format_context(context)),
-        "url": _event_url(event_type, context),
+        "url": _event_url(event_type),
         "tag": "hisab-kitab-{}-{}".format(event_type.lower(), uuid.uuid4().hex),
         "icon": PUSH_ICON,
         "badge": PUSH_ICON,
@@ -173,23 +145,6 @@ def push_event_notifications(event_type, recipient_contexts):
     return _send_subscriptions(subscriptions, payloads_by_user)
 
 
-def _get_group_overview(user_id):
-    cache_key = "homepage_summary:{}".format(user_id)
-    overview = get_cache(cache_key)
-    if overview is not None:
-        return overview
-
-    cache_version = get_cache_version(cache_key)
-    overview = db.get_user_group_overview(user_id)
-    set_cache(
-        cache_key,
-        overview,
-        ttl=current_app.config.get("CACHE_TTL_SECONDS", DEFAULT_TTL_SECONDS),
-        expected_version=cache_version,
-    )
-    return overview
-
-
 def dispatch_monthly_vasooli_pushes():
     month_year = month_for_date(today_in_india())
     totals = {
@@ -202,9 +157,7 @@ def dispatch_monthly_vasooli_pushes():
     }
     for user_id in db.get_push_subscriber_user_ids():
         totals["users_checked"] += 1
-        overview = _get_group_overview(user_id)
-        dashboard = get_udhari_dashboard(user_id, group_overview=overview)
-        amount = dashboard["breakdown"]["combined_vasooli_total"]
+        amount = get_udhari_summary(user_id)["udhari_vasooli_total"]
         if amount <= 0:
             continue
         if not db.claim_push_monthly_digest(user_id, month_year, amount):
